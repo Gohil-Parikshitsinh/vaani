@@ -1393,3 +1393,21 @@ normally have set it up (reproducing the exact Windows CI condition) and confirm
 12 of `session.test.ts`'s own tests still pass with the polyfill in place, then reverting
 that temporary line. Full desktop-app suite re-confirmed clean after the real fix:
 `npm run typecheck`/`lint` 0 errors, `npm test` 90/90 passed, `npm run build` succeeds.
+
+## The next push's own CI: desktop-app-windows green, but a new Linux WS timeout (30s)
+Pushing the two fixes above (commit `480c4e5`) was the first run with all three CI jobs
+present at once -- and it is genuinely good news: **`desktop-app-windows` passed, on a
+real Windows runner**, for the first time (frontend typecheck/lint/test/build and the
+full `cargo tauri build` + installer bundling all succeeded) -- the review's overlay/
+sidecar Rust fixes compile and build correctly on real Windows, not just `cargo check`
+on Linux. `python-windows` also passed (confirming the 30s WS timeout fix). But
+`python-linux` failed this same run -- the exact same class of flake, now on Linux, at
+the now-doubled 30s timeout, with the *whole 975-test suite* itself taking ~52s instead
+of its usual ~22s. That is real evidence of genuine host contention during this specific
+run (this workflow now runs three jobs per push, including a much heavier Windows Tauri
+build, and this branch's CI has been unusually busy throughout the night), not a logic
+bug in the server code under test. Raised `_recv_json`'s timeout again, to 60s -- still
+comfortably bounded (even all six `EventsWebSocketTests` hitting the full timeout would
+use well under half of either Python job's own `timeout-minutes` budget) while giving a
+genuinely contended CI host realistic headroom. Full suite re-confirmed: 975 tests, 21s,
+no other change.

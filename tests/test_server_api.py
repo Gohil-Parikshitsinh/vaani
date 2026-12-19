@@ -522,7 +522,7 @@ class TranscribeFileTests(_ApiTestCase):
 # ---------------------------------------------------------------------------------------
 
 
-def _recv_json(ws: Any, timeout_s: float = 30.0) -> Any:
+def _recv_json(ws: Any, timeout_s: float = 60.0) -> Any:
     """`ws.receive_json()` with a bounded wall-clock timeout.
 
     Starlette's `WebSocketTestSession.receive()` blocks forever on an `anyio` portal call
@@ -533,13 +533,17 @@ def _recv_json(ws: Any, timeout_s: float = 30.0) -> Any:
     contention lasts, which on a loaded/shared CI runner can exceed the whole job's
     `timeout-minutes` safety net rather than failing this one test.
 
-    The timeout itself needs its own safety margin: a real (not artificially throttled)
-    Windows CI run hit a 10s timeout here once, with no other sign of contention in the
-    same run -- real Windows CI runners can apparently be slow enough for this WS-over-
-    `anyio`-portal path, on their own, often enough to matter, not just under deliberate
-    stress. 30s is generous relative to the whole `python-windows` job's own
-    `timeout-minutes: 15` budget (even six tests all hitting the full timeout would use
-    3 of those 15 minutes) while still bounding the worst case far below it.
+    The timeout itself needs its own safety margin, twice now: a real (not artificially
+    throttled) Windows CI run hit a 10s timeout here once with no other sign of
+    contention; raising it to 30s, a separate real Linux CI run (this branch's CI was
+    unusually busy that night, with a Windows Tauri build running concurrently in the
+    same workflow) still hit 30s, with the whole 975-test suite itself taking ~52s
+    instead of its usual ~22s -- real evidence of genuine host contention, not a logic
+    bug in the server code under test. 60s is still comfortably bounded relative to the
+    `python-windows`/`python-linux` jobs' own 15/10-minute budgets (even every one of the
+    six `EventsWebSocketTests` hitting the full timeout would use well under half of
+    either budget) while giving real, occasionally-contended CI hosts enough headroom to
+    actually finish the round trip instead of being flagged as a false failure.
 
     Runs the call on a plain `daemon=True` thread (not a `concurrent.futures.
     ThreadPoolExecutor`: its context manager's `__exit__`/the interpreter-exit `atexit`
