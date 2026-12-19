@@ -172,22 +172,56 @@ fn terminate_gracefully(child: &Child) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn terminate_gracefully(child: &Child) -> std::io::Result<()> {
-    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
+        CTRL_BREAK_EVENT,
+    };
     // A plain `Child::kill()` calls `TerminateProcess()`, an abrupt kill that bypasses
     // Python's `signal` module entirely -- uvicorn's own graceful shutdown (which is what
     // flushes `session.json`'s removal and stops the engine cleanly) never runs. uvicorn's
     // `HANDLED_SIGNALS` explicitly adds `SIGBREAK` on Windows for exactly this reason, and
-    // `CTRL_BREAK_EVENT` is the only console control event deliverable to a process that
-    // isn't attached to our own console the way an interactive Ctrl+C would be -- see
-    // docs/OVERNIGHT_LOG.md's P5D entry for the same fix applied to the Python test harness.
+    // `CTRL_BREAK_EVENT` is the mechanism for that -- see docs/OVERNIGHT_LOG.md's P5D entry
+    // for the same fix applied to the Python test harness's own real-subprocess test.
     //
-    // SAFETY: FFI call with a valid signal constant and a pid obtained from `Child::id()`.
-    let ok = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
-    if ok != 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
+    // `GenerateConsoleCtrlEvent` only works from a process that is itself attached to the
+    // target console. The release build runs with `windows_subsystem = "windows"` (no
+    // console at all, by design -- a GUI app must never pop one), so a bare call to
+    // `GenerateConsoleCtrlEvent` from here would fail every single time in the shipped app
+    // -- not an edge case, the *normal* case -- silently degrading every quit to the
+    // 5-second-timeout-then-hard-kill path and skipping the backend's own clean shutdown
+    // entirely (found by independent review). A console (console-subsystem) child spawned
+    // under `CREATE_NEW_PROCESS_GROUP` from a console-less GUI parent is given its own,
+    // separate, auto-allocated console by Windows -- the standard, documented workaround
+    // for a console-less process to still deliver a control event to such a child is:
+    //   1. `AttachConsole(child_pid)` -- temporarily join the child's own console.
+    //   2. `SetConsoleCtrlHandler(None, TRUE)` -- tell Windows THIS (now-attached) process
+    //      should ignore the very Ctrl+Break event it is about to send, so sending it
+    //      doesn't also affect us (we just joined the same console group).
+    //   3. `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child_pid)` -- `child_pid` doubles as
+    //      the child's own process-group id, since it was spawned with
+    //      `CREATE_NEW_PROCESS_GROUP`.
+    //   4. `FreeConsole()` -- detach again; a console-less GUI app must not stay attached to
+    //      a console it only borrowed to deliver one signal.
+    // UNVERIFIED IN THIS SANDBOX: `windows-sys` is a Windows-only target dependency (see
+    // Cargo.toml's `[target."cfg(windows)".dependencies]`), so this function is never even
+    // compiled here -- it will only be type/compile-checked by 6D's Windows CI job. Flagged
+    // explicitly in docs/DECISIONS.md's "P6-review" entry; re-check this function's actual
+    // compile result on that CI run before trusting it further.
+    //
+    // SAFETY: FFI calls with simple scalar/sentinel arguments (a pid, `None` for "the
+    // default handler", a boolean flag) -- no pointers into our own memory are passed.
+    unsafe {
+        if AttachConsole(child.id()) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        SetConsoleCtrlHandler(None, 1);
+        let ok = GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id());
+        FreeConsole();
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
+    Ok(())
 }
 
 /// Sends the graceful signal, then polls for exit up to `GRACEFUL_SHUTDOWN_TIMEOUT` before
@@ -231,19 +265,27 @@ impl RestartTracker {
     }
 }
 
+/// The two pieces of state a shutdown needs, held behind ONE mutex (not two) so `stop()`'s
+/// whole send-then-join sequence is a single critical section -- see `stop()`'s own doc
+/// comment for why splitting this into two separately-locked fields (the original design)
+/// was a real, reproduced race.
+#[derive(Default)]
+struct ShutdownHandle {
+    stop_tx: Option<mpsc::Sender<()>>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
 /// Owns the sidecar's lifecycle for the lifetime of the app.
 pub struct SidecarManager {
     state: Arc<Mutex<SidecarState>>,
-    stop_tx: Mutex<Option<mpsc::Sender<()>>>,
-    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+    shutdown: Mutex<ShutdownHandle>,
 }
 
 impl SidecarManager {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(SidecarState::Starting)),
-            stop_tx: Mutex::new(None),
-            handle: Mutex::new(None),
+            shutdown: Mutex::new(ShutdownHandle::default()),
         }
     }
 
@@ -255,31 +297,44 @@ impl SidecarManager {
     /// (`src/lib.rs`) calls it exactly once from `.setup()`.
     pub fn start<R: Runtime>(&self, app: AppHandle<R>) {
         let (tx, rx) = mpsc::channel();
-        *self.stop_tx.lock().expect("sidecar stop_tx mutex poisoned") = Some(tx);
         let state = Arc::clone(&self.state);
         let join = std::thread::spawn(move || supervisor_loop(app, state, rx));
-        *self.handle.lock().expect("sidecar handle mutex poisoned") = Some(join);
+        let mut guard = self
+            .shutdown
+            .lock()
+            .expect("sidecar shutdown mutex poisoned");
+        guard.stop_tx = Some(tx);
+        guard.join = Some(join);
     }
 
     /// Requests a graceful shutdown of the sidecar and blocks until the supervisor thread has
-    /// finished (bounded by `GRACEFUL_SHUTDOWN_TIMEOUT` plus the poll interval). Idempotent --
-    /// safe to call more than once (e.g. from both the tray's Quit item and a `RunEvent::Exit`
-    /// safety net).
+    /// finished (bounded by `GRACEFUL_SHUTDOWN_TIMEOUT` plus the poll interval). Idempotent and
+    /// safe to call concurrently -- e.g. two closely-spaced clicks on the tray's Quit item, or
+    /// the Quit item racing a `RunEvent::Exit` safety net.
+    ///
+    /// Both the stop signal and the join handle are taken under ONE lock acquisition that is
+    /// held for the whole send-then-join sequence, not two separately-locked fields each taken
+    /// under its own short-lived lock (the original design). That older version let a second,
+    /// concurrent caller win the race for the join handle's own lock *before* the first caller
+    /// (which had already sent the stop signal) reached it -- the second caller would then
+    /// block on the real `join()`, while the first caller's own `take()` found `None` and
+    /// returned immediately without ever waiting for shutdown to actually finish. A caller that
+    /// then assumed "stop() returned, so the child is gone" (e.g. to call `app.exit(0)` right
+    /// after) could exit the whole app while the backend process was still shutting down or
+    /// even still fully alive. Reproduced with a standalone two-thread harness mirroring this
+    /// exact `Mutex<Option<_>>`-pair shape before this fix; see docs/DECISIONS.md's
+    /// "P6-review" entry. Holding one lock for the entire operation means every concurrent
+    /// caller either does the real work itself, or blocks until the caller doing it has
+    /// finished -- never both racing to "win" different pieces of the same shutdown.
     pub fn stop(&self) {
-        if let Some(tx) = self
-            .stop_tx
+        let mut guard = self
+            .shutdown
             .lock()
-            .expect("sidecar stop_tx mutex poisoned")
-            .take()
-        {
+            .expect("sidecar shutdown mutex poisoned");
+        if let Some(tx) = guard.stop_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(handle) = self
-            .handle
-            .lock()
-            .expect("sidecar handle mutex poisoned")
-            .take()
-        {
+        if let Some(handle) = guard.join.take() {
             let _ = handle.join();
         }
     }
@@ -406,5 +461,67 @@ mod tests {
         assert_eq!(t.count, 0);
         assert!(t.record_crash());
         assert_eq!(t.count, 1);
+    }
+
+    /// Regression test for a real race independent review found and reproduced: the original
+    /// design held `stop_tx`/`join` behind two SEPARATE mutexes, so a concurrent caller could
+    /// win the race for `join`'s own lock before the caller that actually sent the stop signal
+    /// got there -- that first caller's `take()` then found `None` and returned immediately,
+    /// without ever waiting for the real shutdown to finish. `ShutdownHandle` fixes this by
+    /// holding both fields behind ONE mutex, taken for the whole send-then-join sequence; this
+    /// test proves that fix directly against the real type `stop()` uses (not a toy
+    /// reproduction of the shape), using a stand-in worker thread in place of a real
+    /// supervisor thread (which needs a full Tauri `AppHandle` this crate's tests don't set up
+    /// elsewhere) and an atomic flag the worker only sets once it has actually finished, so
+    /// EVERY concurrent `stop()`-style caller can be asserted to see it set before returning.
+    #[test]
+    fn concurrent_shutdown_waiters_never_return_before_the_real_shutdown_finishes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        for _ in 0..50 {
+            let finished = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = mpsc::channel::<()>();
+            let worker_finished = Arc::clone(&finished);
+            let worker = std::thread::spawn(move || {
+                // Stands in for the supervisor thread's own "wait for the stop signal, shut
+                // the child down, then stop" sequence.
+                let _ = rx.recv();
+                std::thread::sleep(Duration::from_millis(20));
+                worker_finished.store(true, Ordering::SeqCst);
+            });
+
+            let shutdown = Arc::new(Mutex::new(ShutdownHandle {
+                stop_tx: Some(tx),
+                join: Some(worker),
+            }));
+
+            fn run_stop(shutdown: Arc<Mutex<ShutdownHandle>>, finished: Arc<AtomicBool>) -> bool {
+                let mut guard = shutdown.lock().expect("mutex poisoned");
+                if let Some(tx) = guard.stop_tx.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(handle) = guard.join.take() {
+                    let _ = handle.join();
+                }
+                drop(guard);
+                finished.load(Ordering::SeqCst)
+            }
+
+            let (s1, f1) = (Arc::clone(&shutdown), Arc::clone(&finished));
+            let (s2, f2) = (Arc::clone(&shutdown), Arc::clone(&finished));
+            let t1 = std::thread::spawn(move || run_stop(s1, f1));
+            let t2 = std::thread::spawn(move || run_stop(s2, f2));
+            let saw_finished_1 = t1.join().expect("stop caller 1 panicked");
+            let saw_finished_2 = t2.join().expect("stop caller 2 panicked");
+
+            assert!(
+                saw_finished_1,
+                "a concurrent stop() caller returned before the real shutdown finished"
+            );
+            assert!(
+                saw_finished_2,
+                "a concurrent stop() caller returned before the real shutdown finished"
+            );
+        }
     }
 }

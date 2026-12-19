@@ -1214,3 +1214,86 @@ focus-on-relaunch, autostart actually registering a Windows Run-key entry, and t
 packaged-sidecar path end to end (no exe exists until Phase 7). `npx tauri dev` was
 briefly tried and panicked on `Failed to initialize GTK backend!` as expected (no
 display) -- confirms the Rust side built and started correctly up to window creation.
+
+## Independent review of 6A/6B/6C, and fixes
+A fresh reviewer (no knowledge of 6A-6C's own reasoning) read the full diff plus `docs/
+API.md`, `vaani/server/store.py`, and `vaani/server/__main__.py`, and found two real bugs
+neither `cargo test`/`clippy`/`npm test` could have caught -- exactly the class of thing
+this review step exists for -- plus one lower-severity concurrency bug it reproduced
+directly, one documentation-accuracy nit, and one minor capability-scoping nit:
+
+1. **The overlay window would have stolen OS keyboard focus every time dictation
+   started -- the one failure mode this whole part was built to avoid.** `overlay.rs`
+   set `.focused(false)` but not `.focusable(false)`. Reading the actual pinned `tao
+   0.38.0` dependency's source (not assumption) showed `.focused(false)` only sets a
+   one-shot flag Windows clears again immediately after the window is created -- every
+   *later* `show()` call (which is what happens on every single dictation start, per
+   `Overlay.tsx`) would activate/focus the window like an ordinary one. `set_ignore_
+   cursor_events(true)` only affects mouse click-through, not keyboard focus, so it
+   didn't help here. **Fixed** by adding `.focusable(false)` (-> `WS_EX_NOACTIVATE` on
+   Windows), which is what actually prevents a window from ever taking the foreground on
+   `show()`, not just at creation.
+2. **`GenerateConsoleCtrlEvent` (the Windows graceful-shutdown mechanism from 6C) was
+   almost certainly a no-op in every real release build.** The release binary runs with
+   `windows_subsystem = "windows"` (no attached console, by design), but
+   `GenerateConsoleCtrlEvent` only works from a process that IS attached to a console --
+   a console-less caller gets an error back, every time, not as an edge case. The old
+   code's own fallback-on-error comment already anticipated *some* failure but treated it
+   as unlikely rather than the universal case in a shipped app; the practical effect was
+   that every real quit would silently skip straight to the 5-second-timeout-then-hard-
+   kill path, meaning the backend's own clean shutdown (`session.json` removal,
+   `engine.stop()`) would never run. **Fixed** in `sidecar.rs`'s `terminate_gracefully`
+   using the standard, documented workaround for this exact situation: temporarily
+   `AttachConsole()` to the child's own (separately auto-allocated) console,
+   `SetConsoleCtrlHandler(None, TRUE)` so delivering the event doesn't also affect this
+   process, `GenerateConsoleCtrlEvent`, then `FreeConsole()` again. UNVERIFIED IN THIS
+   SANDBOX -- `windows-sys` is a Windows-only target dependency never even compiled on
+   Linux, so this exact function will only be compile-checked for the first time by 6D's
+   Windows CI job; flagged clearly in the code and in docs/DECISIONS.md so it gets a real
+   look there rather than being assumed correct.
+3. **`SidecarManager::stop()` was not actually idempotent under *concurrent* calls**,
+   despite its own doc comment's claim -- only sequential calls were safe. The original
+   design held `stop_tx` and the supervisor thread's `JoinHandle` behind two SEPARATE
+   mutexes; a second concurrent caller could win the race for the `join` field's lock
+   before the caller that had already sent the stop signal got there, so that first
+   caller's own `take()` found `None` and returned immediately without ever waiting for
+   the real shutdown to finish. The reviewer reproduced this with a standalone two-thread
+   harness mirroring the exact synchronization shape. The realistic trigger: the tray's
+   "Quit" menu item has no debounce/guard against a double-click, each click spawning its
+   own `shutdown_and_exit` call (`stop()` then `app.exit(0)`) -- a double-click could let
+   the second call's `app.exit(0)` run before the first's shutdown sequence had actually
+   finished, orphaning the Python backend process (still holding the port and the
+   microphone) after the whole Tauri app had already exited. **Fixed** by merging
+   `stop_tx`/`join` into one `ShutdownHandle` struct behind a SINGLE mutex, held for the
+   entire send-then-join sequence -- every concurrent caller now either does the real
+   work itself, or blocks until the caller doing it has fully finished, never both racing
+   to "win" different pieces of the same shutdown. This single change also fixes the
+   tray-Quit-double-click scenario with no changes needed to `tray.rs`/`lib.rs`: both
+   calls to `shutdown_and_exit`'s `app.exit(0)` now only ever run after the real shutdown
+   has completed. Added `sidecar::tests::
+   concurrent_shutdown_waiters_never_return_before_the_real_shutdown_finishes`, which
+   reproduces the race directly against the real `ShutdownHandle` type (not a toy
+   shape) across 50 iterations; confirmed it fails against the old two-separate-mutexes
+   design (reintroduced temporarily to verify) and passes against the fix.
+4. **Minor, documentation-accuracy only**: this log's own 6C entry said the crash cap
+   "surfaces an error state... via a `sidecar_status` command + event" -- true at the
+   Rust layer, but no screen in `desktop-app/src/` actually calls or listens for either
+   one yet (6C's own code comment already said as much: "not currently called from any
+   of 6B's screens"). After `MAX_RESTARTS` (3) lifetime crashes, the user currently gets
+   zero visible indication that dictation has silently stopped working. Left as-is for
+   now (a UI wiring task, not a bug in the code reviewed) but flagged here explicitly so
+   whoever picks up 6D/Phase 7 sees it as a known gap, not an already-solved problem.
+5. **Minor, deferred**: the overlay window's Tauri capability (`capabilities/overlay.
+   json`) grants `core:default`, which is broader than the `show`/`hide`-only surface
+   `Overlay.tsx` actually uses (e.g. it could in principle call `Window.getByLabel("main")`
+   and manage the main window too, not just itself). Low real-world impact (this webview
+   only ever loads the project's own trusted, first-party bundle) and NOT narrowed in
+   this pass: Tauri's permission system is enforced at IPC-call time, not compile time,
+   so an incorrect narrowing could silently break the overlay in a way neither `cargo
+   check` nor any test here would catch -- safer to leave the modest over-grant in place
+   than risk an unverifiable regression, and revisit with a real Windows run available.
+
+Re-verified after all three fixes: `cargo check`/`clippy --all-targets -D warnings`/`fmt
+--check` all clean, `cargo test` 19/19 passed (18 + 1 new regression test). Frontend
+unaffected (no frontend files touched by these fixes): `npm run typecheck`/`lint` 0
+errors, `npm test` 90/90 passed, `npm run build` succeeds.

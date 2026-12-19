@@ -22,6 +22,17 @@
 //!     just rendering nothing (an invisible-but-present always-on-top transparent window can
 //!     still intercept input on some platforms if click-through is misconfigured; `hide()`
 //!     removes that risk entirely rather than relying on click-through alone).
+//!   - `.focusable(false)` (-> `WS_EX_NOACTIVATE` on Windows) is the one that actually matters
+//!     for "never steals keyboard focus": `.focused(false)` alone only skips activation at the
+//!     very first `CreateWindowExW` call -- the underlying `tao` windowing crate clears that
+//!     one-shot flag right after creation, so every *later* `show()` call (which is what
+//!     `Overlay.tsx` does on every single dictation start) activates/focuses the window like
+//!     any ordinary one (confirmed by reading `tao`'s actual pinned source, not assumed --
+//!     found by independent review; see docs/DECISIONS.md's "P6-review" entry). `WS_EX_
+//!     NOACTIVATE` is the flag that keeps a window from ever taking the foreground/keyboard
+//!     focus, on every `show()`, not just the first one -- exactly what an overlay that the
+//!     user is actively typing/dictating "through" needs; mouse click-through
+//!     (`WS_EX_TRANSPARENT`, set separately above) does not touch keyboard focus at all.
 
 use tauri::{Runtime, WebviewUrl, WebviewWindowBuilder};
 
@@ -71,6 +82,7 @@ pub fn create_overlay_window<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<(
             .skip_taskbar(true)
             .resizable(false)
             .focused(false)
+            .focusable(false)
             .visible(false)
             .build()?;
 

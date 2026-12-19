@@ -1115,3 +1115,40 @@ narrow, inspectable choices with no lock-in (swappable for `reqwest`/a native ov
 plugin's JS bindings later without touching the backend or the event schema); the
 `externalBin` deferral is the one genuinely load-bearing judgment call, documented at the
 exact line Phase 7 needs to change, specifically so the deferral is easy to find and undo.
+
+## 2026-12-19 -- P6-review: overlay focusable(false), console-attach workaround, single shutdown mutex
+Independent review of 6A/6B/6C found two real bugs no test in this sandbox could have
+caught, plus a concurrency bug it reproduced directly. Full mechanism of each in
+docs/OVERNIGHT_LOG.md's "Independent review of 6A/6B/6C, and fixes" entry; decisions below.
+- **Overlay focus-stealing**: fixed with `.focusable(false)` rather than, say, intercepting
+  and re-hiding a focus event after the fact from the frontend side -- the Win32-level flag
+  is the documented, correct mechanism (confirmed by reading the actual pinned `tao`
+  dependency's source) and avoids a window of time where focus was briefly stolen before
+  JS could react.
+- **Console-less `GenerateConsoleCtrlEvent`**: fixed with the standard `AttachConsole`/
+  `SetConsoleCtrlHandler(None, TRUE)`/`GenerateConsoleCtrlEvent`/`FreeConsole` sequence
+  rather than, say, giving the release build a visible console window (rejected -- defeats
+  the whole point of a GUI app) or always falling back to a hard `TerminateProcess` kill
+  (rejected -- that was the exact problem 6C was fixing in the first place, losing
+  `session.json` cleanup and the engine's own graceful stop on every real quit). This fix
+  is explicitly UNVERIFIED IN THIS SANDBOX (windows-sys is a Windows-only target dependency,
+  never compiled here) -- 6D's Windows CI job is where this first actually gets
+  compile-checked; treat it as provisional until that run is seen, not as already proven.
+- **`SidecarManager::stop()`'s concurrency bug**: fixed by merging the two separately-locked
+  fields into one `ShutdownHandle` behind a single mutex held for the whole operation,
+  rather than adding a guard/debounce to the tray's "Quit" menu item instead (rejected as
+  treating the symptom, not the root cause -- `stop()`'s own doc comment already claimed
+  "safe to call more than once," and a caller besides the tray, e.g. a future `RunEvent::
+  Exit` safety net racing a manual Quit, would have hit the identical bug; fixing the
+  primitive itself protects every caller, not just the one the reviewer happened to name).
+- **Overlay's over-broad `core:default` capability (minor) and the `sidecar_status` UI gap
+  (minor, doc-accuracy)**: deliberately left unfixed in this pass. The capability narrowing
+  risks an unverifiable runtime-only regression (Tauri enforces permissions at IPC-call
+  time, not compile time) for a low-real-world-impact issue (trusted first-party content
+  only); the UI gap is a feature-completeness item for 6D/Phase 7, not a defect in the code
+  reviewed. Both documented rather than silently dropped.
+Why safest/simplest to change later: the two real fixes are narrow, mechanism-correct
+changes at the exact point of failure (one window-creation flag, one FFI call sequence, one
+mutex merge) with regression coverage added where testable in this sandbox; the two
+deferred items are called out explicitly, with the reasoning for deferring each, rather
+than left for someone else to rediscover.
