@@ -26,4 +26,13 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
   was wrong. Fixed by patching `importlib.util.find_spec` to return `None` within the test instead of
   relying on the ambient environment lacking the package. Full suite re-run (488 passed, 8 skipped) before
   pushing the fix.
-- CI status: fix pushed; re-run pending confirmation (see below once checked again).
+- Second CI run surfaced a genuine Windows-only networking difference (`python-linux` passed, `python-windows`
+  failed): `test_unreachable_port_raises_llm_error` in `tests/test_dictation_ollama.py` connects to a closed
+  loopback port expecting an immediate refusal (Linux: instant `ConnectionRefusedError` -> `LLMError`
+  "unreachable"). On the Windows runner the connection attempt was silently dropped and the call timed out
+  instead (`LLMTimeout`) -- `ollama_client.py`'s classification logic is correct either way, this is a real
+  platform/network behavior difference, not a code bug. Fixed the test to accept either outcome (both mean
+  "nothing is there"). Proactively applied the same hardening to `tests/test_chat.py`'s analogous
+  `test_unreachable_server_does_not_crash` (same risk, worse: its default 120s timeout would have made a hit
+  slow as well as failing; forced to a short timeout for that test).
+- CI status: GREEN on both `python-windows` and `python-linux` as of commit `db3d05e`. P0 fully done.
