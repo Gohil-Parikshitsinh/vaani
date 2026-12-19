@@ -68,3 +68,34 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
 - Decisions recorded in docs/DECISIONS.md: callback backward-compatibility approach, chord
   overlap-validation algorithm, command chord mode fixed to "hold", suppressed chords still see every key
   event (menu-mask correctness).
+
+## P3B: command interpreter (pure)
+- [x] `vaani/commands/__init__.py`, `interpret.py`, `transform.py`, `tests/test_commands_interpret.py`,
+  `tests/test_commands_transform.py`: done, +92 tests (610 total unittest tests passing, 9 skipped --
+  same 9 as baseline, no new skips), `python tests/test_intent.py` and `test_chat.py` OK.
+- `interpret(instruction) -> Command(kind, params)`: rule-based keyword matching (word-boundary-safe for
+  Devanagari/Gujarati, same `_b()`-style helper as `vaani/dictation/cleaner.py`, not a plain `\b`) across
+  English, Hindi (Devanagari + romanized) and Gujarati; 60 phrasing tests across all 8 `CommandKind`
+  values, never raises (falls back to CUSTOM, verified on empty/whitespace/gibberish/emoji/5000-char input).
+- `CommandTransformer(llm, timeout_s=60)`: no rule-based fallback by design (commands are an explicit
+  action that needs the LLM, unlike dictation) -- `llm is None` -> `ok=False,
+  reason="LLM not running: start Ollama"`. Reused `vaani.dictation.postprocess`'s `_looks_like_chatter`,
+  `_lost_entity` and `_script_changed`, and `vaani.dictation.cleaner.detect_script` directly (per the part
+  file's explicit instruction to reuse them) instead of reimplementing the same regexes; wrote a local,
+  command-specific `_parse_output`/system-prompt/`_SCHEMA` since those are shaped around `Command.kind`/
+  `params`, not `Profile`. Guardrails: selection >4000 chars rejected before any LLM call; bad JSON/empty/
+  chatter -> `ok=False`; SHORTEN/SUMMARIZE must be strictly shorter (entity-survival check skipped for
+  those two, per spec); all other kinds must not lose a number/URL/e-mail and must not change script
+  (TRANSLATE instead checks the output script matches the target, treating "mixed"/"none" as inconclusive
+  rather than a failure, same judgment call `_script_changed` already makes).
+- Decisions recorded in `docs/DECISIONS.md`: default TRANSLATE target ("en") when no language is named;
+  `hi-roman` (romanized Hindi) shares Latin script with `en` so the script guardrail cannot tell them
+  apart (accepted limitation, not fixed with extra NLP).
+- Risks/open questions for 3C/3D: `Command.params` keys are informal (`"tone"`, `"target"`, `"n"`/`"unit"`,
+  `"instruction"`) -- 3D's app-integration layer should treat them as opaque and pass them straight to
+  `CommandTransformer.apply()` rather than re-deriving them. The length hint in SUMMARIZE
+  (`{"n": int, "unit": ...}`) is advisory only -- `CommandTransformer` does not enforce it against the
+  LLM's actual output length/line count, just the general "must be shorter" rule; 3D/owner testing may
+  want to judge whether the LLM honors it closely enough in practice. No new dependencies.
+- Push: see the "P3B: command interpreter" commit itself for the push result (this log entry is written
+  and committed before the push step runs).

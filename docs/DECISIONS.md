@@ -57,3 +57,29 @@ each chord's own state, including menu masking, correct regardless of what else 
 cost of a per-chord machine occasionally believing itself "active" even though the router is not currently
 reporting events for it -- harmless, since its own eventual RELEASE/CANCEL is dropped the same way its
 PRESS was.
+
+## 2026-12-19 -- P3B: default TRANSLATE target when no language is named
+`interpret()` classifies an instruction as TRANSLATE on any translate-ish keyword ("translate",
+"अनुवाद", "ભાષાંતર", ...), but the instruction does not always name a target language (e.g. "translate
+this"). Decision: default `target` to `"en"` in that case, since English is this app's most common
+document/app language and because a wrong default here fails safe -- `CommandTransformer` still runs a
+script-mismatch guardrail against whatever target is chosen, so a bad default produces `ok=False`
+(nothing is pasted over the selection) rather than a silently wrong translation.
+Alternatives considered: raising/refusing to classify (rejected -- `interpret()` must never raise per
+spec, and refusing to classify would just become CUSTOM anyway, with no real benefit); guessing the
+target from the input text's own script (rejected -- more surprising, and the instruction "translate
+this" with no language named is itself ambiguous input, not a case worth extra guessing logic).
+Why safest/simplest to change later: a single module-level default swapped for a different heuristic
+(e.g. "use app's current UI language") in one place, `_extract_translate_target()`.
+
+## 2026-12-19 -- P3B: TRANSLATE's "hi-roman" target shares a script with "en"
+Romanized Hindi ("Hinglish") is still written in the Latin alphabet, so `CommandTransformer`'s
+script-match guardrail cannot distinguish "target=hi-roman" output from "target=en" output by script
+alone -- both pass the same `detect_script(output) == "latin"` check. Decision: accept this as a known
+limitation rather than add content-based language detection (e.g. checking for romanized Hindi
+vocabulary), which would be its own small NLP problem and is out of scope for 3B's guardrails (the LLM
+is instructed via the system prompt to actually produce romanized Hindi; the guardrail only catches the
+*wrong script*, e.g. the model answering in Devanagari or Gujarati instead).
+Why safest/simplest to change later: the mapping lives in one dict, `_TARGET_SCRIPT` in
+`vaani/commands/transform.py`; a future heuristic (or a second LLM-judged check) only needs to change
+how that one entry is validated.
