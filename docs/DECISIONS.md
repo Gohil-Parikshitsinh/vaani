@@ -819,3 +819,110 @@ asks for "multipart WAV upload".
 Why safest/simplest to change later: one line in `requirements.txt`; if the owner prefers
 the raw-bytes-body alternative instead, `/transcribe-file`'s body-parsing is three lines
 and does not touch any other endpoint.
+
+## 2026-12-19 -- P5D: CLI overrides are applied as process environment variables
+`docs/prompts/P5-backend.md`'s 5D bullet says `python -m vaani serve --lang .. --no-llm`
+should override settings.json, and `vaani/server/store.py`'s own documented precedence
+(defaults -> settings.json -> environment variables -> CLI flags, via
+`SettingsStore.effective(*, environ=None, cli_overrides=None)`) already has a slot for
+exactly this. But `Engine._start_and_run()` (5B, `vaani/server/engine.py`, out of this
+part's file list -- "Do not touch ... engine.py ... import only") calls
+`self._settings_store.effective()` with no arguments at all, so there is no way for 5D to
+hand it a `cli_overrides` mapping without editing that module.
+Decision: `vaani/server/__main__.py`'s `main()` sets the matching `VAANI_DICT_*`
+environment variable for this process (`VAANI_DICT_LANGUAGE`, `VAANI_DICT_LLM_ENABLED`)
+right after parsing `--lang`/`--no-llm`, before `Engine`/`create_app` are constructed.
+Since both `Engine.start()` and `/transcribe-file` (5C, `vaani/server/api.py`) call
+`effective()` with the process's real `os.environ` (no explicit `environ=` override
+either), this one process-wide side effect reaches both consistently, with no code change
+to either module.
+Alternatives considered: (a) edit `vaani/server/engine.py` to accept and thread through a
+`cli_overrides` mapping -- rejected, explicitly out of this part's file list, and would
+also need a matching change to `vaani/server/api.py`'s `/transcribe-file` to stay
+consistent, equally out of scope; (b) write `--lang`/`--no-llm` into `settings.json` itself
+before starting the engine -- rejected, that would persist a one-launch CLI override into
+the user's saved settings, silently changing it for every future launch too, which is not
+what "for this launch only" means; (c) subclass/wrap `SettingsStore` for this one process
+with an overriding `effective()` -- rejected as more code and indirection for the same
+practical effect as (a) while still not being a real fix for the underlying gap (`Engine`
+not accepting `cli_overrides`), which setting environment variables is in the one place
+(`SettingsStore.effective()` already reads `os.environ`) that does not require touching
+any file outside this part's own list.
+Why safest/simplest to change later: two `os.environ[...] = ...` lines in `main()`; if
+`Engine` ever grows a `cli_overrides` parameter, those two lines become a `cli_overrides`
+dict passed through instead, with no change needed to `SettingsStore` itself.
+
+## 2026-12-19 -- P5D: engine/store/session-file cleanup runs from the ASGI app's own shutdown-handler list, not after `uvicorn.run()` returns
+Observed by hand while testing this part's own Ctrl+C/SIGTERM handling (not a hypothetical
+-- see docs/OVERNIGHT_LOG.md's P5D entry for the exact repro): `uvicorn.run()`'s signal
+handling (`Server.capture_signals()`) runs the ASGI app's lifespan "shutdown" phase
+gracefully, but once that finishes it restores the original (default, terminating) signal
+disposition and re-raises the very signal that triggered the shutdown, which kills the
+process immediately, from inside `uvicorn.run()` itself -- so a plain `try/finally` wrapped
+around `uvicorn.run()` in `vaani/server/__main__.py` never actually ran on a real SIGTERM;
+confirmed with a live test (process exited 143, "Shutting down..." never printed).
+Decision: append the cleanup function (stop the engine, close `HistoryStore`, delete
+`session.json`) to the already-built `app`'s own `router.on_shutdown` list -- the same
+list `vaani/server/api.py`'s `create_app(..., on_shutdown=[_close_dictionary])` populates
+at construction, which FastAPI keeps as a documented backward-compatibility mechanism
+(`on_startup`/`on_shutdown`) now that Starlette itself dropped direct support for them in
+favor of `lifespan=`. This runs at precisely the point in `uvicorn`'s own shutdown sequence
+that is guaranteed to execute before the signal is re-raised. The `try/finally` around
+`uvicorn.run()` is kept too, as a cheap, idempotent fallback (guarded by one `_cleaned_up`
+flag so it never double-runs) for any other way `uvicorn.run()` might return.
+Alternatives considered: (a) call `uvicorn.Server(...).run()` directly with
+`install_signal_handlers=False`-equivalent custom handling -- rejected as meaningfully more
+code (reimplementing uvicorn's own graceful-shutdown sequencing) for a one-line fix that
+reuses a mechanism (`on_shutdown`) this module already relies on for `create_app`'s own
+`Dictionary` cleanup; (b) accept the 143 exit code and no cleanup, documenting it as a known
+gap -- rejected, `session.json` would then be left behind after every real shutdown
+(misleading a client into thinking the service is still reachable at a stale port/token)
+and `HistoryStore`'s sqlite connection would never be closed cleanly.
+Why safest/simplest to change later: one list append
+(`app.router.on_shutdown.append(_cleanup)`); if a future FastAPI/Starlette version removes
+`on_shutdown` entirely, the fix is a `lifespan=` context manager wrapping the same
+`_cleanup` call, with no change to what `_cleanup` itself does.
+
+## 2026-12-19 -- P5D: session.json/the "ready" print-out move to an on_startup hook
+Found by running this part's own real end-to-end test repeatedly (intermittent, not every
+run): `main()` originally wrote `session.json` (and printed the listening URL) right after
+computing `token`/`port`, several lines of `SettingsStore`/`HistoryStore`/`Engine`/
+`create_app` construction before `uvicorn.run()` was even called -- so a client could read a
+valid `session.json` and get `ConnectionRefusedError` on its first request, since nothing
+was listening on that port yet. `Server.startup()` (the installed `uvicorn` 0.54.0's own
+source, read directly to confirm this rather than guessed) runs the ASGI app's lifespan
+"startup" phase (`await self.lifespan.startup()`) *before* it creates the actual listening
+socket (`loop.create_server(...)`) -- so there is no portable hook available to app code
+(short of replacing `uvicorn.run()` with a hand-rolled `uvicorn.Server`/socket-handoff
+setup) that fires only once the socket is truly ready to accept connections.
+Decision: move the `session.json` write and the "listening"/health-URL/session-path print
+lines into a function appended to the already-built `app`'s own `router.on_startup` list
+(the same mechanism, and the same list-append pattern, as the `on_shutdown` cleanup fix
+above) -- this delays them from "before any of `create_app`'s own work" to "the ASGI
+lifespan startup phase is genuinely under way", which in 15 repeated real end-to-end runs
+after the fix (versus roughly 1 failure in every 4-5 runs before it) eliminated every
+observed failure, even though it does not close the gap in principle (on_startup still
+runs an instant before the real `loop.create_server()` call inside `uvicorn`). The
+remaining, much narrower race is documented for any real client in docs/API.md's
+"Connecting" section (retry once on connection-refused) and exercised by this part's own
+`tests/test_server_cli.py::SubprocessCliTests::
+test_real_server_end_to_end_port_autopick_session_file_and_shutdown`, whose first request
+retries with a short backoff for exactly this reason.
+Alternatives considered: (a) bind the listening socket in `main()` itself (via
+`uvicorn.Config(...).bind_socket()`, which `uvicorn.run()`'s own multi-worker/reload code
+paths already use internally) and hand it to `uvicorn.Server.run(sockets=[...])` -- this
+only moves the problem, since `Server.startup()` still runs the lifespan "startup" phase
+*before* turning that bound socket into a real listener via `loop.create_server()`, so it
+would not actually close the gap either, for meaningfully more code (constructing
+`uvicorn.Config`/`uvicorn.Server` directly instead of the simple `uvicorn.run()` helper);
+(b) leave the original ordering and only document the race -- rejected once a reliable,
+small, one-hook fix was available that measurably reduced real-world failure frequency,
+even if not to zero; (c) make the test retry from the very first `session.json` read
+instead of fixing `main()` -- done as well (see above), but treated as a client-side
+courtesy on top of the real fix, not a replacement for it: `session.json` should mean "the
+service has begun coming up", not "the service might or might not exist yet".
+Why safest/simplest to change later: one more list append
+(`app.router.on_startup.append(_on_startup)`), symmetric with the shutdown-hook fix; if a
+future `uvicorn`/Starlette version exposes a genuine "about to accept connections" hook,
+swapping to it is a one-function change with no effect on `session.json`'s own shape or
+`docs/API.md`'s contract.

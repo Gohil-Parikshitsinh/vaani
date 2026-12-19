@@ -112,6 +112,21 @@ The table only ever shows numbers actually measured on the owner's own machine.
 Not measured yet. See docs/BENCHMARK.md to run the benchmark.
 <!-- BENCHMARK:END -->
 
+## Backend / server
+
+```powershell
+python -m vaani serve
+```
+
+Starts the dictation engine (the same hotkey/mic/clean-up/typing pipeline as `python -m vaani dictate`,
+just driven over HTTP instead of a blocking CLI) plus a local HTTP/WebSocket API: status and control,
+settings, the dictionary, history, a WAV-file transcription endpoint, and a live event stream -- for the
+planned Tauri/React desktop app (Phase 6), or any other local client, to drive. It binds `127.0.0.1`
+only, auto-picks a free port if `--port` (default `8765`) is busy, and prints a per-launch token plus
+where the session file holding it is written. `--no-engine` starts the API without the dictation engine
+(settings/dictionary/history only, for UI development); `--lang`/`--no-llm` override settings.json for
+that one launch. See [docs/API.md](docs/API.md) for every endpoint and WebSocket event, with examples.
+
 ## Configuration
 
 Environment variables (PowerShell: `$env:NAME="value"`).

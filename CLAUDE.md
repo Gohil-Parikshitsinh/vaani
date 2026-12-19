@@ -62,6 +62,24 @@ benchmark/: __init__.py (load_sentences), sentences.jsonl (100 EN/HI/GU/mixed re
 tests/: ... test_benchmark_sentences.py, test_benchmark_record.py, test_benchmark_metrics.py,
   test_benchmark_run.py, test_benchmark_report.py (all fakes/generated-WAV based, no real model/
   network/microphone)
+vaani/server/: __init__.py (re-exports), store.py (SettingsStore: settings.json in the app-data
+  folder, precedence defaults -> settings.json -> env vars -> CLI flags via `effective()`,
+  atomic writes, `patch()` -> needs_restart; HistoryStore: SQLite history.db, 1000-entry
+  retention; app_data_dir()/settings_path()/history_path()/dictionary_path(), `VAANI_HOME`
+  overrides all of them), engine.py (Engine: start/stop/restart/pause/resume/status/devices/
+  subscribe wrapping `DictationApp` on a background thread; `real_factory` wires the real
+  Win32/Ollama stack; `_PausableHotkey`; bounded drop-oldest subscriber queues), api.py
+  (`create_app(engine, token, *, settings_store, history_store, allowed_origins)` -- FastAPI
+  app: `/health`, `/status`, `/engine/{start,stop,restart,pause,resume}`, `/devices`,
+  `/settings`, `/dictionary`, `/history`, `/transcribe-file`, WS `/events`; bearer-token auth,
+  CORS, JSON `{error, detail}` shape, never leaks a path/stack trace), __main__.py (the real
+  `python -m vaani.server` entry point -- `python -m vaani serve` delegates to it: generates
+  the per-launch token, binds 127.0.0.1 with an auto-picked free port, writes `session.json`,
+  starts/stops the engine, clean shutdown on Ctrl+C/SIGTERM via the ASGI app's own
+  shutdown-handler list). docs/API.md (every endpoint/event with examples, for the Phase 6 UI).
+tests/: ... test_server_store.py, test_server_engine.py, test_server_api.py, test_server_cli.py
+  (all fakes for the engine/Win32/Whisper/Ollama; test_server_cli.py's SubprocessCliTests has
+  the one real end-to-end run: a real socket, real /health and /status, SIGTERM shutdown)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
@@ -91,12 +109,31 @@ comparison), and `python -m benchmark.report` (markdown table from results JSON,
 it into README.md's Benchmark section). All of it is tested with fakes/generated WAVs on Linux; NO real
 WER/CER/latency number exists anywhere yet -- `faster_whisper` isn't even installed in this sandbox, so the
 whole pipeline has never actually run end to end. README.md and this status line report nothing measured,
-per the "never add unmeasured numbers" rule. Next: P5 backend, P6 desktop app, P7 polish, in that order --
-see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining live checks (not urgent): Phase 2's
-Hindi/Gujarati dictation quality, long text (paste path), admin windows; Phase 3's `tests/live_selection.py`,
-`tests/live_commands.py`, and the full hotkey-driven command flow (select text, hold the command hotkey,
-speak an instruction) in a real app; Phase 4's full record -> run -> report cycle on the owner's own machine
-(see docs/BENCHMARK.md). Update this status after each phase.
+per the "never add unmeasured numbers" rule.
+Phase 5 (local backend service, 5A-5D) done: `vaani/server/` wraps the proven Phase 2/3 stack behind a
+FastAPI + WebSocket API instead of reimplementing it -- `SettingsStore`/`HistoryStore` (settings.json/
+history.db in the app-data folder, `VAANI_HOME` overrides it), `Engine` (runs `DictationApp` on a
+background thread: start/stop/restart/pause/resume, `status()`, `devices()`, a bounded-queue event bus
+fed by both `DictationSession`'s own events and three new `DictationApp`-level ones), `create_app`
+(bearer-token auth, CORS restricted to the Tauri/Vite origins, REST for status/control/settings/
+dictionary/history/`/transcribe-file`, WS `/events`), and `python -m vaani serve`
+(`vaani/server/__main__.py`: generates the per-launch token, binds 127.0.0.1 with an auto-picked free
+port if the requested one is busy, writes `session.json`, starts the engine unless `--no-engine` --
+and, since `uvicorn`'s own signal handling re-raises SIGINT/SIGTERM right after a graceful ASGI
+shutdown, killing the process before any code written after `uvicorn.run()` would run, registers the
+engine/store/session-file cleanup directly on the app's own shutdown-handler list instead so it
+actually runs). All of it is unit-tested with fakes (engine/Win32/Whisper/Ollama never touched) except
+one real subprocess test (`tests/test_server_cli.py`'s `SubprocessCliTests`) that starts a real server
+on an auto-picked port and exercises `/health`/`/status`/shutdown over an actual socket. `docs/API.md`
+documents every endpoint/event for the Phase 6 desktop app to build against. `python -m vaani dictate`
+and the plain assistant invocation are unaffected.
+Next: P6 desktop app, P7 polish, in that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and
+docs/PLAN.md. Remaining live checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text
+(paste path), admin windows; Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full
+hotkey-driven command flow (select text, hold the command hotkey, speak an instruction) in a real app;
+Phase 4's full record -> run -> report cycle on the owner's own machine (see docs/BENCHMARK.md); Phase
+5's owner check: `python -m vaani serve`, then open `http://127.0.0.1:<port>/health` in a browser (see
+docs/API.md). Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

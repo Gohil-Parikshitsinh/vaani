@@ -8,7 +8,7 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
 - [x] P0 CI on Windows
 - [x] P3 Voice edit commands (3A, 3B, 3C, 3D all done)
 - [x] P4 Benchmark harness (4A, 4B, 4C, 4D, 4E all done)
-- [ ] P5 Local backend service
+- [x] P5 Local backend service (5A, 5B, 5C, 5D all done)
 - [ ] P6 Desktop app (Tauri + React)
 - [ ] P7 Polish, packaging and hand-off
 
@@ -779,3 +779,117 @@ visible, not silent. Only the one defect above required a code change.
 - Owner: nothing new to test live yet (pure logic plus fakes, no Win32/mic/network/real
   server reached); the first owner-visible effect is once 5D's `python -m vaani serve`
   actually starts this app with uvicorn.
+
+## P5D: CLI and docs (Phase 5 complete)
+- [x] `vaani/__main__.py` (routing only), `vaani/server/__main__.py`, `docs/API.md`,
+  README.md (one new "Backend / server" section), `tests/test_server_cli.py`: done, +22
+  tests (970 total unittest tests passing, 10 skipped -- same 10 as baseline, no new
+  skips), `python tests/test_intent.py` OK. Ran directly in the main checkout (branch
+  `overnight`, commit `a3d0a53` at start), no other agent in this directory.
+- `python -m vaani serve [--port 8765] [--no-engine] [--lang en|hi|gu] [--no-llm]`
+  (`vaani/__main__.py`'s `serve` subcommand is a thin wrapper around
+  `vaani.server.__main__.main`, which is the real implementation, so `python -m
+  vaani.server ...` works identically -- documented at the top of both modules): builds
+  `SettingsStore`/`HistoryStore` at the app-data folder and an `Engine` from them,
+  generates a random per-launch token (`secrets.token_urlsafe`), binds `uvicorn` to
+  `127.0.0.1` only on the requested port or an auto-picked free one if that is busy
+  (`_find_available_port`: bind-a-probe-socket-and-read-back-`getsockname()`, including
+  for a literal `--port 0`), writes `session.json` (`{token, host, port}`, best-effort
+  `chmod 0o600` on POSIX) next to `settings.json`/`history.db`, starts the engine unless
+  `--no-engine` (which still builds the full `Engine`/API surface -- `/engine/start`
+  works later over the API too -- it just never calls `.start()` at launch, so `/status`
+  honestly reports `"stopped"`, not a fabricated `"idle"`), and prints the URL, the
+  `/health` URL and the session-file path.
+- Found and worked around one real bug while testing this part's own Ctrl+C/SIGTERM
+  handling, before writing the regression test for it: `uvicorn.run()`'s signal handling
+  (`Server.capture_signals()`) is graceful *inside* the ASGI app (it runs the lifespan
+  "shutdown" phase, which is why `create_app`'s own `_close_dictionary` on_shutdown hook
+  already worked), but once that phase finishes it restores the original signal
+  disposition and re-raises the very signal that triggered the shutdown -- which
+  terminates the process immediately, with its default handler, from *inside*
+  `uvicorn.run()`. A plain `try/finally` wrapped around `uvicorn.run()` in this module
+  therefore never actually ran on a real SIGTERM (confirmed by hand: the process exited
+  143 with no "Shutting down..." ever printed). Fixed by appending the engine/
+  history-store/session-file cleanup to the already-built `app`'s own
+  `router.on_shutdown` list (the same public, mutable list `create_app`'s own
+  `on_shutdown=[_close_dictionary]` constructor argument populates -- FastAPI keeps
+  `on_startup`/`on_shutdown` as a documented backward-compatibility mechanism now that
+  Starlette itself dropped them in favor of `lifespan=`), which runs at exactly the point
+  guaranteed to execute before the signal is re-raised; the `try/finally` around
+  `uvicorn.run()` is kept too, as a harmless, idempotent fallback for any other way
+  `uvicorn.run()` might return. `tests/test_server_cli.py`'s
+  `SubprocessCliTests.test_real_server_end_to_end_port_autopick_session_file_and_shutdown`
+  regression-tests the real SIGTERM path end to end (not just the fake-app unit tests,
+  which could not have caught this -- a fake `app.router.on_shutdown` list is appended to
+  either way, but only a real `uvicorn`/signal stack can show whether code *after*
+  `uvicorn.run()` ever actually runs).
+- Found a second real bug the same way, running the real end-to-end test repeatedly
+  (intermittent, roughly 1 in 4-5 runs): `session.json` was originally written (and the
+  "listening" lines printed) right after `_find_available_port()`/`secrets.token_urlsafe()`,
+  *before* `create_app()`/`uvicorn.run()` do any work at all -- so a client (this part's own
+  test, standing in for the real desktop app) could read a valid `session.json` and get
+  `ConnectionRefusedError` on its very first request, because the actual listening socket
+  was not open yet. Fixed by moving the write (and the print-out) into a hook appended to
+  the already-built `app`'s own `router.on_startup` list (the same mechanism as the
+  shutdown-cleanup fix above), so it only runs once the ASGI "startup" lifespan phase is
+  genuinely under way -- narrowing, though not entirely eliminating (see the risk below),
+  the window between "client can discover the port/token" and "the socket is actually
+  accepting connections". `docs/API.md` documents the remaining instant-of-race explicitly
+  (retry once on connection-refused, as any "just-spawned server" client should), and
+  `tests/test_server_cli.py`'s own end-to-end test does the same.
+- `--lang`/`--no-llm` reach the engine as the highest-priority layer of
+  `SettingsStore.effective()`'s own documented precedence (defaults -> settings.json ->
+  environment variables -> CLI flags) by being written into this process's own
+  environment (`VAANI_DICT_LANGUAGE`/`VAANI_DICT_LLM_ENABLED`) before `Engine`/`create_app`
+  are even constructed, rather than via a `cli_overrides` argument -- see the
+  docs/DECISIONS.md entry below for why, given `Engine._start_and_run()` (5B, out of this
+  part's file list) calls `self._settings_store.effective()` with no such argument.
+- `docs/API.md`: every REST endpoint and the `/events` WebSocket's event payloads, with
+  curl/httpx/JS examples, written for whoever builds the Phase 6 Tauri/React frontend --
+  confirmed against `vaani/server/api.py`/`engine.py`/`desktop/app.py`'s actual
+  classes/shapes as built (5A-5C), not the part file's original sketch.
+- `tests/test_server_cli.py`: `_find_available_port`/`_write_session_file` tested directly
+  with real sockets/temp files; `MainWiringTests` calls `main()` in-process with
+  `Engine`/`create_app`/`uvicorn` all replaced by fakes (env-var overrides, `--no-engine`,
+  session-file timing, cleanup idempotency); `SubprocessCliTests` runs real subprocesses
+  for `--help` (confirming argument parsing happens, and exits, before any heavy import --
+  `faster_whisper`/`onnxruntime`/`sounddevice`/`uvicorn`/`fastapi` are all absent from
+  `sys.modules`) and the one real end-to-end run described above.
+- Decisions recorded in docs/DECISIONS.md (2 entries): CLI overrides as environment
+  variables (and why, given `Engine`/`vaani/server/engine.py` are out of this part's file
+  list); the shutdown-handler-list fix for the signal re-raise bug above.
+- Risks/open questions for the next independent review pass (flagged explicitly, per this
+  run's QUALITY step): (1) the CLI-overrides-as-environment-variables approach mutates
+  this process's own `os.environ` for the rest of the process's life -- harmless for a
+  single long-running `serve` invocation (the intended use), but worth a reviewer's eye if
+  `main()` is ever called more than once in the same process (e.g. future test tooling);
+  (2) `_find_available_port`'s bind-then-close-then-let-uvicorn-bind-again approach has an
+  inherent, unavoidable race (something else could grab the port in the gap) -- accepted
+  as the standard trade-off for not having a way to hand uvicorn an already-open socket
+  via this module's own `uvicorn.run(app, host=..., port=...)` call shape; (3) the signal
+  re-raise fix is now covered by one real subprocess test, but only for `--no-engine`
+  (starting a real `Engine` is Windows-only/hardware-only and cannot run in this sandbox
+  at all) -- the interaction between a running `Engine`'s background thread and
+  `Engine.stop()`'s own bounded wait (5B) during this same shutdown path is still only
+  covered by 5B's own fakes-based tests, never together with a real signal in the same
+  test; (4) `session.json`'s `chmod 0o600` is a no-op on Windows (NTFS ACLs, not POSIX
+  permission bits) -- the file still lives under the user's own per-user `%APPDATA%`
+  folder, which keeps other OS accounts out by default on a normal Windows install, but
+  this was not verified against a real multi-user Windows machine; (5) the `on_startup`-hook
+  fix narrows, but does not entirely close, the "session.json exists but the socket is not
+  listening yet" window (`on_startup` handlers still run strictly *before* `uvicorn`
+  actually binds/listens internally -- see docs/DECISIONS.md's "P5D: session.json/the
+  ready print-out move to an on_startup hook" entry) -- the remaining gap is sub-millisecond
+  in every run observed locally (zero failures in 15 repeated real end-to-end runs after
+  the fix, versus roughly 1-in-4 before it), but a reviewer on much slower/more contended
+  hardware should treat "retry once on connection-refused right after reading
+  session.json" (documented in docs/API.md, and done by this part's own end-to-end test)
+  as a requirement for any real client, not an optional nicety.
+- Owner (first real live check for the whole of Phase 5): `python -m vaani serve`, then
+  open `http://127.0.0.1:<port>/health` (the port printed at startup, default 8765 unless
+  busy) in a browser -- should show `{"ok": true, "version": "0.1.0"}`. See docs/API.md for
+  everything else (status/control/settings/dictionary/history/`/transcribe-file`/`/events`)
+  to try with a token from the printed `session.json` path. `python -m vaani dictate` and
+  the plain `python -m vaani` assistant invocation are unaffected (confirmed by
+  `tests/test_server_cli.py`'s `SubprocessCliTests.test_dictate_and_plain_help_are_
+  unaffected` and the full existing suite passing unmodified).
