@@ -138,7 +138,7 @@ class DictationApp:
         self._log = log
         self._clock = clock
 
-        self._events: queue.Queue[HotkeyEvent] = queue.Queue()
+        self._events: queue.Queue[tuple[HotkeyEvent, str]] = queue.Queue()
         self._state = _State.IDLE
         self._current_app: AppInfo | None = None
         self._audio_error_streak = 0
@@ -185,8 +185,8 @@ class DictationApp:
 
     # -- hotkey callback (runs on the hotkey listener's own thread) ---------------------
 
-    def _on_hotkey_event(self, event: HotkeyEvent) -> None:
-        self._events.put(event)
+    def _on_hotkey_event(self, event: HotkeyEvent, chord: str = "dictate") -> None:
+        self._events.put((event, chord))
 
     # -- controller loop (runs on the thread that called run()) -------------------------
 
@@ -198,21 +198,26 @@ class DictationApp:
             # release, which defeated streaming. Events are still checked between frame bursts
             # (at most every _FRAME_READ_TIMEOUT_S), which is fine for hotkey release latency.
             try:
-                event = self._events.get_nowait()
+                item = self._events.get_nowait()
             except queue.Empty:
-                event = None
-            if event is not None:
-                self._handle_event(event)
+                item = None
+            if item is not None:
+                self._handle_event(*item)
                 return
             self._pump_frames()
             return
         try:
-            event = self._events.get(timeout=_IDLE_POLL_TIMEOUT_S)
+            item = self._events.get(timeout=_IDLE_POLL_TIMEOUT_S)
         except queue.Empty:
             return
-        self._handle_event(event)
+        self._handle_event(*item)
 
-    def _handle_event(self, event: HotkeyEvent) -> None:
+    def _handle_event(self, event: HotkeyEvent, chord: str) -> None:
+        if chord != "dictate":
+            # Phase 3A only has to not break on a chord other than "dictate" being reported;
+            # the actual command behavior (copy selection, run a command) is Phase 3D's job.
+            self._log(f"command hotkey {event.value}: not implemented yet (see Phase 3D)")
+            return
         if event is HotkeyEvent.PRESS:
             self._on_press()
         elif event is HotkeyEvent.RELEASE:

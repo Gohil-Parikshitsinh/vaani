@@ -6,7 +6,7 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
 
 ## Phases
 - [x] P0 CI on Windows
-- [ ] P3 Voice edit commands
+- [ ] P3 Voice edit commands (3A done, 3B/3C/3D pending)
 - [ ] P4 Benchmark harness
 - [ ] P5 Local backend service
 - [ ] P6 Desktop app (Tauri + React)
@@ -36,3 +36,35 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
   `test_unreachable_server_does_not_crash` (same risk, worse: its default 120s timeout would have made a hit
   slow as well as failing; forced to a short timeout for that test).
 - CI status: GREEN on both `python-windows` and `python-linux` as of commit `db3d05e`. P0 fully done.
+
+## P3A: multiple hotkey chords
+- [x] `vaani/desktop/hotkey.py`, `interfaces.py`, `settings.py`, `app.py` (callback-signature only),
+  `tests/test_desktop_hotkey.py`, `tests/test_desktop_contracts.py`, `tests/desktop_fakes.py`,
+  `tests/test_desktop_app.py`: done (commit hash: see this commit, "P3A: multiple hotkey chords"), +30
+  tests (518 total unittest tests passing, 9 skipped -- one new Windows-only skip for the two-arg-callback
+  listener test, on top of the existing 8), `python tests/test_intent.py` OK.
+- New setting `DesktopSettings.command_hotkey` (env `VAANI_COMMAND_HOTKEY`, default `"right_alt"`).
+  `HotkeyListener.start()`'s callback is now `callback(event, chord_name)`; legacy one-argument callbacks
+  are detected via `inspect.signature` and still called with just `event` (see
+  `vaani.desktop.interfaces.dispatch_hotkey_callback`, and the `P3A` entries in docs/DECISIONS.md for the
+  arity-detection and chord-overlap algorithms).
+- `WindowsHotkeyListener` now builds one `ChordStateMachine` per named chord ("dictate", "command") behind
+  a new pure `MultiChordHotkeyRouter` that enforces "only one chord active at a time, a second chord
+  pressed while one is active is ignored" while still feeding every key event to every chord's own machine
+  (so Start-menu/menu-bar masking -- the Phase 2B fix -- keeps working per chord, verified with new tests,
+  not just assumed, including a regression test that a suppressed chord's `needs_menu_mask` still updates).
+  Overlap is validated at `WindowsHotkeyListener.__init__` time (pure, raises `HotkeyError`, runs cross
+  -platform) before `start()`'s Win32-only path is ever reached.
+- `DictationApp._on_hotkey_event`/`_handle_event` take the new `(event, chord)` signature; the "dictate"
+  chord behaves exactly as before, a "command" chord PRESS/RELEASE is logged
+  ("command hotkey press/release: not implemented yet (see Phase 3D)") and otherwise a no-op -- 3D's job.
+  `FakeHotkey.fire(event, chord="dictate")` updated to match, defaulting to "dictate" so every pre-3A test
+  call site (`fire(event)`) kept working unchanged.
+- All existing Phase 2 hotkey regression tests (including every Start-menu-mask test) pass unmodified.
+  Full suite + `test_intent.py` + `python -m vaani dictate --help` all green before committing.
+- Nothing for the owner to test live yet for 3A specifically (it's pure logic plus an unreached Win32 code
+  path change); the full command-hotkey flow becomes live-testable once 3D lands. Owner checks for 3A, if
+  curious before then: `python -c "from vaani.desktop.settings import DesktopSettings; from vaani.desktop.hotkey import WindowsHotkeyListener; WindowsHotkeyListener(DesktopSettings())"` should construct without error on Windows (proves the default chords don't overlap).
+- Decisions recorded in docs/DECISIONS.md: callback backward-compatibility approach, chord
+  overlap-validation algorithm, command chord mode fixed to "hold", suppressed chords still see every key
+  event (menu-mask correctness).

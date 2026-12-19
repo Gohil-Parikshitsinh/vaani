@@ -233,10 +233,10 @@ class FullCycleTests(unittest.TestCase):
         harness = _AppHarness(self, frames=_frames(40))
         app = harness.app
         app._audio.open()
-        app._handle_event(HotkeyEvent.PRESS)
+        app._handle_event(HotkeyEvent.PRESS, "dictate")
         app._loop_once()
         self.assertEqual(len(harness.session.feed_threads), 40)
-        app._handle_event(HotkeyEvent.RELEASE)
+        app._handle_event(HotkeyEvent.RELEASE, "dictate")
         self.assertTrue(harness.has_log_containing("audio: 1.3s"))
         app.stop()
 
@@ -244,9 +244,9 @@ class FullCycleTests(unittest.TestCase):
         harness = _AppHarness(self, frames=_frames(30), vad_script=[0.0] * 30)
         app = harness.app
         app._audio.open()
-        app._handle_event(HotkeyEvent.PRESS)
+        app._handle_event(HotkeyEvent.PRESS, "dictate")
         app._loop_once()
-        app._handle_event(HotkeyEvent.RELEASE)
+        app._handle_event(HotkeyEvent.RELEASE, "dictate")
         app.stop()
         self.assertTrue(harness.has_log_containing("no sound from the microphone"))
         self.assertEqual(harness.injector.calls, [])
@@ -349,6 +349,46 @@ class FullCycleTests(unittest.TestCase):
         self.assertEqual(harness.audio.close_calls, 1)
         # DictationSession.close() is idempotent and safe to call again.
         harness.session.close()
+
+
+class CommandChordNoOpTests(unittest.TestCase):
+    """3A: the hotkey layer now reports a chord name, and DictationApp must not break when it
+    is something other than "dictate" -- but the actual command behavior is 3D's job, so a
+    command-chord PRESS/RELEASE here does nothing but log it."""
+
+    def test_command_chord_press_and_release_are_logged_and_otherwise_inert(self) -> None:
+        harness = _AppHarness(self)
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command hotkey press")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command hotkey release")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.injector.calls, [])  # no dictation/injection happened
+        self.assertEqual(harness.session.begin_calls, 0)
+
+    def test_dictate_chord_still_works_normally_alongside_command_noop(self) -> None:
+        harness = _AppHarness(
+            self,
+            apps=[AppInfo(exe="code.exe", title="VS Code", pid=1, elevated=False)],
+            frames=_frames(len(_speech_vad_script())),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")  # no-op, ignored
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")  # no-op, ignored
+            harness.hotkey.fire(HotkeyEvent.PRESS)  # default chord: "dictate"
+            harness.hotkey.fire(HotkeyEvent.RELEASE)
+            self.assertTrue(_wait_until(lambda: harness.injector.calls))
+        finally:
+            harness.stop()
+
+        self.assertEqual(len(harness.injector.calls), 1)
+        text, _app = harness.injector.calls[0]
+        self.assertEqual(text, "hello world")
 
 
 class MainRoutingTests(unittest.TestCase):

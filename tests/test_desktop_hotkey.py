@@ -10,6 +10,8 @@ import sys
 import unittest
 
 from vaani.desktop.hotkey import (
+    COMMAND_CHORD_NAME,
+    DICTATE_CHORD_NAME,
     VK_ESCAPE,
     VK_LCONTROL,
     VK_LMENU,
@@ -21,9 +23,14 @@ from vaani.desktop.hotkey import (
     VK_OEM_3,
     Chord,
     ChordStateMachine,
+    MultiChordHotkeyRouter,
+    chord_subsumes,
+    chords_overlap,
     parse_chord,
+    validate_hotkey_chords,
 )
-from vaani.desktop.interfaces import HotkeyEvent
+from vaani.desktop.interfaces import HotkeyError, HotkeyEvent
+from vaani.desktop.settings import DesktopSettings
 
 
 class ParseChordTests(unittest.TestCase):
@@ -290,6 +297,145 @@ class ChordStateMachineConstructionTests(unittest.TestCase):
         self.assertEqual(events, [HotkeyEvent.PRESS])
 
 
+class ChordOverlapTests(unittest.TestCase):
+    """3A: validation that two configured chords are not a subset of one another."""
+
+    def test_ctrl_win_and_ctrl_shift_win_overlap(self) -> None:
+        # The spec's own example: ctrl+shift+win always also satisfies ctrl+win.
+        self.assertTrue(chords_overlap(parse_chord("ctrl+win"), parse_chord("ctrl+shift+win")))
+        self.assertTrue(chord_subsumes(parse_chord("ctrl+win"), parse_chord("ctrl+shift+win")))
+        self.assertFalse(chord_subsumes(parse_chord("ctrl+shift+win"), parse_chord("ctrl+win")))
+
+    def test_generic_alt_and_right_alt_overlap(self) -> None:
+        # Holding just right_alt also satisfies the generic "alt" chord.
+        self.assertTrue(chords_overlap(parse_chord("alt"), parse_chord("right_alt")))
+
+    def test_defaults_do_not_overlap(self) -> None:
+        self.assertFalse(chords_overlap(parse_chord("ctrl+win"), parse_chord("right_alt")))
+
+    def test_disjoint_single_keys_do_not_overlap(self) -> None:
+        self.assertFalse(chords_overlap(parse_chord("f9"), parse_chord("f10")))
+
+    def test_identical_chords_overlap(self) -> None:
+        self.assertTrue(chords_overlap(parse_chord("ctrl+win"), parse_chord("ctrl+win")))
+
+    def test_unrelated_multi_group_chords_do_not_overlap(self) -> None:
+        self.assertFalse(chords_overlap(parse_chord("ctrl+shift+a"), parse_chord("alt+win+b")))
+
+
+class ValidateHotkeyChordsTests(unittest.TestCase):
+    def test_defaults_are_valid_and_named(self) -> None:
+        chords = validate_hotkey_chords(DesktopSettings())
+        self.assertEqual(set(chords), {DICTATE_CHORD_NAME, COMMAND_CHORD_NAME})
+        self.assertEqual(chords[DICTATE_CHORD_NAME].spec, "ctrl+win")
+        self.assertEqual(chords[COMMAND_CHORD_NAME].spec, "right_alt")
+
+    def test_overlapping_settings_raise_hotkey_error(self) -> None:
+        settings = DesktopSettings(hotkey="ctrl+win", command_hotkey="ctrl+shift+win")
+        with self.assertRaises(HotkeyError) as ctx:
+            validate_hotkey_chords(settings)
+        message = str(ctx.exception)
+        self.assertIn("ctrl+win", message)
+        self.assertIn("ctrl+shift+win", message)
+
+    def test_custom_non_overlapping_settings_are_accepted(self) -> None:
+        chords = validate_hotkey_chords(DesktopSettings(hotkey="f9", command_hotkey="f10"))
+        self.assertEqual(chords[DICTATE_CHORD_NAME].spec, "f9")
+        self.assertEqual(chords[COMMAND_CHORD_NAME].spec, "f10")
+
+
+class MultiChordHotkeyRouterTests(unittest.TestCase):
+    def _router(self, dictate_spec: str = "ctrl+win", command_spec: str = "right_alt") -> MultiChordHotkeyRouter:
+        return MultiChordHotkeyRouter(
+            {
+                "dictate": ChordStateMachine(_chord(dictate_spec), "hold", min_hold_ms=100, max_hold_s=60),
+                "command": ChordStateMachine(_chord(command_spec), "hold", min_hold_ms=100, max_hold_s=60),
+            }
+        )
+
+    def test_each_chord_works_independently(self) -> None:
+        router = self._router()
+        events = router.on_key(VK_LCONTROL, True, False, 0.0)
+        events += router.on_key(VK_LWIN, True, False, 0.0)
+        self.assertEqual(events, [("dictate", HotkeyEvent.PRESS)])
+        events = router.on_key(VK_LWIN, False, False, 0.5)
+        self.assertEqual(events, [("dictate", HotkeyEvent.RELEASE)])
+
+        events = router.on_key(VK_RMENU, True, False, 1.0)
+        self.assertEqual(events, [("command", HotkeyEvent.PRESS)])
+        events = router.on_key(VK_RMENU, False, False, 1.5)
+        self.assertEqual(events, [("command", HotkeyEvent.RELEASE)])
+
+    def test_second_chord_pressed_while_one_active_is_ignored(self) -> None:
+        router = self._router()
+        router.on_key(VK_LCONTROL, True, False, 0.0)
+        events = router.on_key(VK_LWIN, True, False, 0.0)
+        self.assertEqual(events, [("dictate", HotkeyEvent.PRESS)])
+        self.assertEqual(router.active_name, "dictate")
+
+        # command chord pressed while dictate is active: silently ignored, not queued.
+        events = router.on_key(VK_RMENU, True, False, 0.1)
+        self.assertEqual(events, [])
+        self.assertEqual(router.active_name, "dictate")  # unchanged
+
+        # releasing the (suppressed) command chord's key is also silently dropped.
+        events = router.on_key(VK_RMENU, False, False, 0.2)
+        self.assertEqual(events, [])
+
+        # dictate chord releasing still works normally.
+        events = router.on_key(VK_LWIN, False, False, 0.3)
+        self.assertEqual(events, [("dictate", HotkeyEvent.RELEASE)])
+        self.assertIsNone(router.active_name)
+
+        # now the command chord can become active.
+        events = router.on_key(VK_RMENU, True, False, 1.0)
+        self.assertEqual(events, [("command", HotkeyEvent.PRESS)])
+
+    def test_needs_menu_mask_still_tracked_for_suppressed_chord(self) -> None:
+        # Regression: even while "command"'s PRESS/RELEASE are being suppressed because
+        # "dictate" is active, its own ChordStateMachine must still see every key event so
+        # needs_menu_mask (and the rest of its state) stays correct for when it next gets a
+        # turn, and so the Windows layer can still mask its key-up on its own merits.
+        router = self._router()
+        router.on_key(VK_LCONTROL, True, False, 0.0)
+        router.on_key(VK_LWIN, True, False, 0.0)  # dictate active
+        self.assertFalse(router.machines["command"].needs_menu_mask)
+        router.on_key(VK_RMENU, True, False, 0.1)  # command satisfied internally, but suppressed
+        self.assertTrue(router.machines["command"].needs_menu_mask)
+        self.assertTrue(router.machines["command"].active)  # command's own machine thinks it's active
+        self.assertEqual(router.active_name, "dictate")  # router disagrees: dictate still owns it
+
+    def test_tick_routes_max_hold_release_only_for_active_chord(self) -> None:
+        router = self._router()
+        router.on_key(VK_LCONTROL, True, False, 0.0)
+        router.on_key(VK_LWIN, True, False, 0.0)
+        events = router.tick(100.0)  # past max_hold_s=60 for the active "dictate" chord
+        self.assertEqual(events, [("dictate", HotkeyEvent.RELEASE)])
+        self.assertIsNone(router.active_name)
+
+    def test_empty_machines_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            MultiChordHotkeyRouter({})
+
+
+class WindowsHotkeyListenerConstructionTests(unittest.TestCase):
+    """__init__ itself makes no Win32 call (only start() does), so chord parsing/overlap
+    validation at construction time runs -- and is tested -- on any platform."""
+
+    def test_default_settings_construct_without_error(self) -> None:
+        from vaani.desktop.hotkey import WindowsHotkeyListener
+
+        listener = WindowsHotkeyListener(DesktopSettings())
+        self.assertFalse(listener.running)
+
+    def test_overlapping_chords_raise_at_construction(self) -> None:
+        from vaani.desktop.hotkey import WindowsHotkeyListener
+
+        settings = DesktopSettings(hotkey="ctrl+win", command_hotkey="ctrl+shift+win")
+        with self.assertRaises(HotkeyError):
+            WindowsHotkeyListener(settings)
+
+
 @unittest.skipUnless(sys.platform == "win32", "Win32-only: real struct layout and OS hook")
 class WindowsOnlyTests(unittest.TestCase):
     def test_kbdllhookstruct_size_matches_platform(self) -> None:
@@ -315,6 +461,20 @@ class WindowsOnlyTests(unittest.TestCase):
         events: list[HotkeyEvent] = []
         listener = WindowsHotkeyListener(DesktopSettings(hotkey="f24"))
         listener.start(events.append)
+        try:
+            self.assertTrue(listener.running)
+        finally:
+            listener.stop()
+        self.assertFalse(listener.running)
+
+    def test_listener_start_stop_with_two_arg_callback(self) -> None:
+        """3A: the canonical callback(event, chord) signature also works on the real listener."""
+        from vaani.desktop.hotkey import WindowsHotkeyListener
+        from vaani.desktop.settings import DesktopSettings
+
+        events: list[tuple[HotkeyEvent, str]] = []
+        listener = WindowsHotkeyListener(DesktopSettings(hotkey="f23", command_hotkey="f24"))
+        listener.start(lambda event, chord: events.append((event, chord)))
         try:
             self.assertTrue(listener.running)
         finally:

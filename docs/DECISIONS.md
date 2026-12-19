@@ -3,3 +3,57 @@
 Format: date, decision, alternatives considered, why. Only entries for genuinely ambiguous points where the
 spec allowed more than one reasonable reading; routine implementation choices are documented inline in code
 or in docs/OVERNIGHT_LOG.md instead.
+
+## 2026-12-19 -- P3A: HotkeyListener.start() callback backward compatibility
+Decision: detect, once per callback, whether it accepts two positional arguments via
+`inspect.signature` (`vaani.desktop.interfaces.accepts_hotkey_chord_arg`/`dispatch_hotkey_callback`), and
+call it as `callback(event, chord)` if so, else as `callback(event)`. Falls back to the new 2-arg form only
+if the signature cannot be inspected at all (rare for real callables; `list.append` and similar
+Argument-Clinic-backed builtins introspect fine on Python 3.12).
+Alternatives considered: (a) always call with 2 args and catch `TypeError`, retrying with 1 -- rejected
+because a `TypeError` raised from *inside* a legacy callback's body (for an unrelated reason) would be
+silently swallowed and misread as an arity mismatch; (b) bump every call site in the codebase to the new
+signature and drop backward compatibility entirely -- rejected because the spec explicitly asks for
+compatibility and `FakeHotkey`/`WindowsHotkeyListener` are both reusable outside this repo's own call
+sites (owner scripts, future code) that may still use the old form.
+Why safest/simplest to change later: purely additive at the call site; no behavior change for any
+callback already written against the 2-arg style, and the detection helper is a small, independently
+tested pure function.
+
+## 2026-12-19 -- P3A: chord overlap-validation algorithm
+Decision: two chords "overlap" (and must be rejected at startup) if, for either ordering, holding every
+group of the "wider" chord necessarily also satisfies every group of the "narrower" one -- formally,
+`chord_subsumes(a, b)` is true when every group `g_a` of chord `a` has some group `g_b` of chord `b` with
+`g_b <= g_a` (subset). `chords_overlap(a, b) = chord_subsumes(a, b) or chord_subsumes(b, a)`.
+This generalizes the spec's own example (ctrl+win vs ctrl+shift+win) to also catch cases the spec didn't
+spell out, e.g. generic "alt" vs "right_alt" (holding just right Alt also satisfies a plain "alt" chord) --
+which matters here because the default command chord *is* "right_alt".
+Alternative considered: literal string/spec comparison (e.g. "is one spec's token list a sub-list of the
+other's") -- rejected because it would miss the alt/right_alt case (different group representations,
+same practical overlap) and because `Chord.groups` is already the right pure data structure to reason
+about this precisely, with no extra parsing needed.
+Why safest/simplest to change later: pure functions (`chord_subsumes`, `chords_overlap` in
+`vaani/desktop/hotkey.py`), fully unit-tested in isolation; a future stricter or looser rule only needs to
+change these two functions.
+
+## 2026-12-19 -- P3A: command chord's mode is fixed to "hold", not settings-driven
+The part file states the command chord is "hold mode" explicitly (not governed by the existing
+`hotkey_mode` setting, which only applies to the dictate chord). No new `command_hotkey_mode` setting was
+added since the spec names only `command_hotkey`/`VAANI_COMMAND_HOTKEY`. Documented here for visibility,
+not because it was ambiguous -- `COMMAND_CHORD_MODE = "hold"` is a module constant in
+`vaani/desktop/hotkey.py`, trivial to promote to a setting later if a toggle-mode command chord is ever
+wanted.
+
+## 2026-12-19 -- P3A: suppressed chords still see every key event
+Decision: `MultiChordHotkeyRouter` feeds every physical key event to *every* chord's
+`ChordStateMachine` unconditionally, and only filters which resulting PRESS/RELEASE/CANCEL events are
+forwarded to the caller (based on which chord, if any, is currently "active"). The alternative -- skipping
+`on_key` entirely for chords other than the active one -- was rejected because it would let a suppressed
+chord's internal `_held` key set and `needs_menu_mask` flag go stale (keys released during the suppression
+window would never be noted), causing incorrect behavior once that chord's turn comes again, and would
+also stop the Start-menu/menu-bar mask from firing for a suppressed chord's own Win/Alt key releases (a
+real correctness requirement per the spec, not just a nicety). Feeding every machine every event keeps
+each chord's own state, including menu masking, correct regardless of what else the user is doing, at the
+cost of a per-chord machine occasionally believing itself "active" even though the router is not currently
+reporting events for it -- harmless, since its own eventual RELEASE/CANCEL is dropped the same way its
+PRESS was.

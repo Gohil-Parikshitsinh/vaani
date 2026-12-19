@@ -5,6 +5,7 @@ import time, so this module (and anything that only imports it) loads cleanly on
 from __future__ import annotations
 
 import dataclasses
+import inspect
 from enum import Enum
 from typing import Callable, Protocol, runtime_checkable
 
@@ -21,11 +22,19 @@ class HotkeyEvent(str, Enum):
 
 @runtime_checkable
 class HotkeyListener(Protocol):
-    """Watches for the configured chord/hotkey on its own thread."""
+    """Watches for one or more configured named chords on its own thread (Phase 3A: e.g.
+    "dictate" and "command")."""
 
-    def start(self, callback: Callable[[HotkeyEvent], None]) -> None:
+    def start(self, callback: Callable[[HotkeyEvent, str], None]) -> None:
         """Begin listening. `callback` is invoked from the listener's own thread for every
-        event and must return quickly -- it is not safe to block in it."""
+        event with the event and the name of the chord it came from, and must return quickly
+        -- it is not safe to block in it.
+
+        Backward compatibility: a `callback` that only accepts one positional argument (the
+        pre-3A signature, `callback(event)`) is still supported -- the listener inspects the
+        callable's signature and calls it with just `event` in that case. See
+        `dispatch_hotkey_callback` below, used by every implementation (and by
+        `tests.desktop_fakes.FakeHotkey`)."""
         ...
 
     def stop(self) -> None:
@@ -33,6 +42,41 @@ class HotkeyListener(Protocol):
         ...
 
     running: bool
+
+
+def accepts_hotkey_chord_arg(callback: Callable[..., None]) -> bool:
+    """True if `callback` can be called as `callback(event, chord)`; False if it only accepts
+    the legacy one-argument `callback(event)` form.
+
+    Decided once per callback via `inspect.signature` (counting positional parameters, or
+    detecting a `*args` catch-all) rather than by trial-and-error calling: a bare `TypeError`
+    raised by a 2-arg call could otherwise be confused with a `TypeError` the callback itself
+    raises for unrelated reasons. Falls back to True (the new, canonical 2-arg form) when the
+    signature cannot be inspected at all (some C-implemented callables) -- newly written
+    callbacks are expected to take the current signature.
+    """
+    try:
+        signature = inspect.signature(callback)
+    except (TypeError, ValueError):
+        return True
+    params = list(signature.parameters.values())
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
+        return True
+    positional = [
+        p
+        for p in params
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    return len(positional) >= 2
+
+
+def dispatch_hotkey_callback(callback: Callable[..., None], event: HotkeyEvent, chord: str) -> None:
+    """Call a `HotkeyListener.start()` callback with the right arity -- see
+    `accepts_hotkey_chord_arg`."""
+    if accepts_hotkey_chord_arg(callback):
+        callback(event, chord)
+    else:
+        callback(event)
 
 
 class InjectMethod(str, Enum):
