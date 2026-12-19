@@ -168,6 +168,8 @@ class DictationConfigTests(unittest.TestCase):
         self.assertEqual(c.llm_model, "llama3.2:3b")
         self.assertEqual(c.llm_timeout_s, 1.5)
         self.assertTrue(c.llm_enabled)
+        self.assertEqual(c.llm_fewshot, 2)
+        self.assertEqual(c.llm_min_words, 8)
         self.assertEqual(c.length_ratio_min, 0.5)
         self.assertEqual(c.length_ratio_max, 1.5)
         self.assertEqual(c.profile, "neutral")
@@ -245,6 +247,27 @@ class DictationConfigTests(unittest.TestCase):
     def test_validate_language(self):
         with self.assertRaises(ValueError):
             DictationConfig(language="fr")
+
+    def test_validate_llm_fewshot_range(self):
+        with self.assertRaises(ValueError):
+            DictationConfig(llm_fewshot=-1)
+        with self.assertRaises(ValueError):
+            DictationConfig(llm_fewshot=6)
+        DictationConfig(llm_fewshot=0)  # boundary: must not raise
+        DictationConfig(llm_fewshot=5)  # boundary: must not raise
+
+    def test_validate_llm_min_words_non_negative(self):
+        with self.assertRaises(ValueError):
+            DictationConfig(llm_min_words=-1)
+        DictationConfig(llm_min_words=0)  # boundary: must not raise
+
+    def test_env_override_llm_fewshot(self):
+        c = DictationConfig.from_env({"VAANI_DICT_LLM_FEWSHOT": "4"})
+        self.assertEqual(c.llm_fewshot, 4)
+
+    def test_env_override_llm_min_words(self):
+        c = DictationConfig.from_env({"VAANI_DICT_LLM_MIN_WORDS": "0"})
+        self.assertEqual(c.llm_min_words, 0)
 
     def test_ms_to_frames(self):
         self.assertEqual(ms_to_frames(32), 1)

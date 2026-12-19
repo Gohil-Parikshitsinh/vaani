@@ -101,6 +101,13 @@ class DictationSession:
         with self._lock:
             return self._active
 
+    @property
+    def llm_active(self) -> bool:
+        """True if dictation's PostProcessor still has an LLM wired up for clean-up --
+        see `PostProcessor.llm_active`."""
+        with self._lock:
+            return self._postprocessor.llm_active
+
     def begin(
         self,
         *,
@@ -268,7 +275,9 @@ def build_session(
 ) -> DictationSession:
     """The real factory: wires real VAD/transcriber/LLM/dictionary. Used by the file CLI
     (`__main__.py`) and, later, by Phase 2's hotkey-driven app."""
+    from vaani.dictation.interfaces import LLMError, LLMTimeout
     from vaani.dictation.ollama_client import OllamaLLM
+    from vaani.dictation.postprocess import probe_llm_latency
     from vaani.dictation.vad import EnergyVAD, SileroVAD
     from vaani.dictation.whisper_backend import WhisperTranscriber
 
@@ -295,18 +304,6 @@ def build_session(
         else:
             log("LLM disabled: Ollama not running")
 
-    dictionary = Dictionary(config.dictionary_path, promote_after=config.promote_after)
-    postprocessor = PostProcessor(llm, config=config, dictionary=dictionary)
-
-    session = DictationSession(
-        vad=vad,
-        transcriber=transcriber,
-        postprocessor=postprocessor,
-        config=config,
-        dictionary=dictionary,
-        on_event=on_event,
-    )
-
     if warmup:
         t0 = time.perf_counter()
         transcriber.warmup()
@@ -319,5 +316,44 @@ def build_session(
                 log(f"ollama warmup failed: {exc}")
             else:
                 log(f"ollama warmup: {time.perf_counter() - t1:.2f}s")
+
+                # 7A speed probe: one more synthetic clean-up, built and timed the same way
+                # a real one would be. A model that cannot even finish this short test
+                # within `llm_timeout_s` will time out on every real dictation too -- today
+                # that means every dictation pays the full timeout for nothing before
+                # falling back to the rule-based text anyway, so disable the LLM for
+                # dictation for the rest of this run instead of repeating that cost on every
+                # utterance. This only ever touches the `llm` object build_session() itself
+                # wired up for dictation's PostProcessor: voice-edit commands
+                # (vaani/commands/transform.py) build their own OllamaLLM/CommandTransformer
+                # independently (see vaani/server/engine.py's real_factory and
+                # vaani/desktop/app.py's _build_commands) and never see this variable.
+                budget_ms = config.llm_timeout_s * 1000.0
+                try:
+                    probe_ms = probe_llm_latency(llm, config)
+                except (LLMTimeout, LLMError) as exc:
+                    log(f"LLM clean-up disabled: speed probe failed ({exc})")
+                    llm = None
+                else:
+                    if probe_ms > budget_ms:
+                        log(
+                            f"LLM clean-up disabled: a {probe_ms:.0f}ms test took longer "
+                            f"than the {budget_ms:.0f}ms dictation budget"
+                        )
+                        llm = None
+                    else:
+                        log(f"LLM speed probe: {probe_ms:.0f}ms (budget {budget_ms:.0f}ms)")
+
+    dictionary = Dictionary(config.dictionary_path, promote_after=config.promote_after)
+    postprocessor = PostProcessor(llm, config=config, dictionary=dictionary)
+
+    session = DictationSession(
+        vad=vad,
+        transcriber=transcriber,
+        postprocessor=postprocessor,
+        config=config,
+        dictionary=dictionary,
+        on_event=on_event,
+    )
 
     return session

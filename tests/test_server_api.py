@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import dataclasses
 import io
 import json
 import tempfile
@@ -444,7 +445,13 @@ def _make_fake_build_session(transcriber_script, llm_responses):
         config=None, *, whisper_model="small", use_llm=True, llm_model=None,
         warmup=False, on_event=None, log=print,
     ):
+        # llm_min_words=0: this fake build_session feeds a short scripted transcript
+        # ("hello from the test") through a test that expects the LLM path; the real
+        # default (8) would reroute it to the rules path instead. Applied via
+        # dataclasses.replace() (not just a fallback default) because /transcribe-file
+        # always passes a concrete config built from settings, never None.
         config = config if config is not None else DictationConfig()
+        config = dataclasses.replace(config, llm_min_words=0)
         vad = FakeVAD([0.1, 0.1, 0.1] + [0.9] * 10 + [0.05] * 60)
         transcriber = FakeTranscriber(list(transcriber_script))
         llm = FakeLLM(list(llm_responses)) if use_llm else None

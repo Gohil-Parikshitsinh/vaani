@@ -1181,3 +1181,34 @@ Why safest/simplest to change later: the CI design choices are both reversible (
 to `tauri-action` later, or adding a Chocolatey step, are small diffs) and transparent
 (every step's intent is readable directly from the YAML); the README fix just makes an
 existing table match reality already documented elsewhere in this same file.
+
+## 2026-12-19 -- P7A: probe uses its own timeout, llm_available reused, llm_min_words counts rule-cleaned text
+- **The speed probe's own network timeout is a separate, generous 20s ceiling, not
+  `config.llm_timeout_s`** -- if the probe used the dictation budget as its own timeout,
+  a merely-slow (not hung) model would just raise `LLMTimeout` right at that budget, and
+  the log message could never report real numbers ("a {probe_ms}ms test took longer than
+  the {timeout_ms}ms budget" needs an actual `probe_ms`). A genuinely hung/unreachable
+  Ollama is still caught via the `LLMTimeout`/`LLMError` except-branch either way.
+- **A probe-triggered disable is reflected through the existing `llm_available` status
+  field** (`real_factory()` in `vaani/server/engine.py`), not a new field -- matches how
+  "Ollama unreachable" already surfaces, and avoids a riskier `build_session()` signature
+  change (returning `(session, info)` like `real_factory` does) that would touch all four
+  of its call sites (CLI, `/transcribe-file`, `vaani/desktop/app.py`, `engine.py`) for one
+  read-back value a plain `session.llm_active` property already gives cheaply.
+- **`llm_min_words` counts the rule-cleaned text's words, not the raw transcriber
+  output** -- consistent with what is actually being decided (whether to bother running
+  the LLM to improve this already-cleaned text further), and avoids filler words
+  inflating the count artificially.
+- **`llm_min_words=8`'s real behavior change on existing tests and `benchmark/llm_bench.
+  py`**: many short synthetic utterances throughout the existing suite would otherwise be
+  silently rerouted from the LLM path to the rules path by this new default. Fixed with
+  explicit, commented config overrides in the affected tests/benchmark tool rather than
+  weakening the mandated default -- `benchmark/run.py` (the real end-to-end pipeline
+  runner) was deliberately left alone, since mirroring real dictation's skip-logic is
+  exactly what it should do; only `benchmark/llm_bench.py` (whose whole job is measuring
+  LLM latency over *every* given text) needed the override.
+Why safest/simplest to change later: all four choices are narrow and reversible (a
+separate probe timeout constant, one existing status field reused instead of a new one,
+a word-count source that matches the actual decision being made, and test-only config
+overrides) with no change to any documented API shape or to voice-edit commands, which
+remain fully independent (confirmed by an empty diff under `vaani/commands/`).

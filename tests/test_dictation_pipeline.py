@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -20,7 +21,7 @@ from tests.fakes import FakeClock, FakeLLM, FakeTranscriber, FakeVAD
 from vaani.dictation.config import DictationConfig
 from vaani.dictation.dictionary import Dictionary
 from vaani.dictation.interfaces import DictationError, LLMError, LLMTimeout
-from vaani.dictation.pipeline import DictationSession
+from vaani.dictation.pipeline import DictationSession, build_session
 from vaani.dictation.postprocess import PostProcessor
 from vaani.dictation.profiles import PROFILES
 from vaani.dictation.types import (
@@ -80,7 +81,12 @@ def _make_session(
     clock=None,
     vad_script=None,
 ):
-    config = config or DictationConfig()
+    # llm_min_words defaults to 0 here (not the real default of 8): most of this file's
+    # scripted transcripts are a handful of words and these tests exercise everything
+    # *except* the length-based skip (see LLMMinWordsPipelineTests, which overrides it
+    # explicitly), so leaving the real default in would silently reroute them to the rules
+    # path instead of the LLM path they're written to test.
+    config = config or DictationConfig(llm_min_words=0)
     vad = FakeVAD(vad_script if vad_script is not None else _speech_script())
     transcriber = FakeTranscriber(list(transcriber_script))
     llm = FakeLLM(list(llm_responses)) if (use_llm and llm_responses is not None) else None
@@ -436,6 +442,90 @@ class SilenceOnlyTests(unittest.TestCase):
         self.assertEqual(result.segments, 0)
         self.assertEqual(dictionary.record_use_calls, [])
         self.assertEqual(dictionary.learn_calls, [])
+
+
+class BuildSessionLLMSpeedProbeTests(unittest.TestCase):
+    """7A: build_session()'s startup speed probe. Real `build_session()`, with
+    `WhisperTranscriber` (needs faster_whisper, not installed in this sandbox) and
+    `OllamaLLM` (would make a real network call) replaced by fakes -- everything else
+    (VAD, Dictionary, PostProcessor, DictationSession) is the real thing."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch("vaani.dictation.whisper_backend.WhisperTranscriber")
+        fake_transcriber_cls = patcher.start()
+        self.addCleanup(patcher.stop)
+        fake_transcriber_cls.return_value.warmup.return_value = None
+
+    def _patch_llm(self, fake_llm) -> None:
+        patcher = mock.patch("vaani.dictation.ollama_client.OllamaLLM", return_value=fake_llm)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _patch_probe(self, *, return_value=None, side_effect=None):
+        # `probe_llm_latency`'s own correctness (it measures real elapsed time through
+        # `llm.complete()`) is tested directly in test_dictation_postprocess.py; here we
+        # only need build_session() to act correctly on whatever it returns/raises, so
+        # stubbing it out keeps these tests deterministic without a real clock/sleep.
+        patcher = mock.patch(
+            "vaani.dictation.postprocess.probe_llm_latency",
+            return_value=return_value,
+            side_effect=side_effect,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_probe_over_budget_disables_llm_for_dictation(self) -> None:
+        self._patch_llm(FakeLLM([]))
+        self._patch_probe(return_value=5000.0)
+        logs: list[str] = []
+        config = DictationConfig(llm_timeout_s=1.0, dictionary_path=":memory:")
+
+        session = build_session(config, warmup=True, log=logs.append)
+        self.addCleanup(session.close)
+
+        self.assertFalse(session.llm_active)
+        self.assertTrue(
+            any(
+                "LLM clean-up disabled" in line and "5000ms" in line and "1000ms" in line
+                for line in logs
+            ),
+            logs,
+        )
+
+    def test_probe_under_budget_keeps_llm_enabled(self) -> None:
+        self._patch_llm(FakeLLM([]))
+        self._patch_probe(return_value=200.0)
+        config = DictationConfig(llm_timeout_s=5.0, dictionary_path=":memory:")
+
+        session = build_session(config, warmup=True, log=lambda *a, **k: None)
+        self.addCleanup(session.close)
+
+        self.assertTrue(session.llm_active)
+
+    def test_no_warmup_skips_the_probe_entirely(self) -> None:
+        # /transcribe-file (vaani/server/api.py) calls build_session(warmup=False) for a
+        # one-off session -- the probe must not add a network round trip there.
+        fake_llm = FakeLLM([], delay_s=5.0)
+        self._patch_llm(fake_llm)
+        config = DictationConfig(llm_timeout_s=1.0, dictionary_path=":memory:")
+
+        session = build_session(config, warmup=False, log=lambda *a, **k: None)
+        self.addCleanup(session.close)
+
+        self.assertTrue(session.llm_active)
+        self.assertEqual(fake_llm.calls, [])
+
+    def test_probe_error_also_disables_llm(self) -> None:
+        fake_llm = FakeLLM([LLMError("ollama unreachable: boom")])
+        self._patch_llm(fake_llm)
+        logs: list[str] = []
+        config = DictationConfig(dictionary_path=":memory:")
+
+        session = build_session(config, warmup=True, log=logs.append)
+        self.addCleanup(session.close)
+
+        self.assertFalse(session.llm_active)
+        self.assertTrue(any("LLM clean-up disabled" in line for line in logs), logs)
 
 
 if __name__ == "__main__":

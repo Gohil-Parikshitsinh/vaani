@@ -791,6 +791,63 @@ class FactoryDefaultTests(unittest.TestCase):
         self.assertIs(engine._factory, real_factory)
 
 
+class RealFactoryLlmProbeStatusTests(unittest.TestCase):
+    """7A: `real_factory()` must reflect build_session()'s startup speed probe (a
+    probe-triggered LLM disable) through the same `llm_available` flag `GET /status`
+    already exposes, the same way "Ollama not running" already does -- see
+    `vaani/server/engine.py`'s `real_factory` and `docs/API.md`'s `llm_available`.
+
+    `real_factory` itself is otherwise untested directly (it needs the real Win32 hotkey/
+    audio/inject/foreground/Ollama stack `build_session`/`WindowsForegroundApp` etc. pull
+    in): `WindowsForegroundApp` (the one piece that unconditionally raises off Windows) and
+    `build_session`/`OllamaLLM` are faked here just enough to exercise this one readback.
+    """
+
+    def _settings(self, **overrides) -> dict:
+        settings = {
+            "hotkey": "ctrl+win", "hotkey_mode": "hold", "command_hotkey": "right_alt",
+            "mic_device": None, "beeps": True, "language": None, "llm_enabled": True,
+            "llm_model": "llama3.2:3b", "llm_timeout_s": 1.5, "whisper_model": "small",
+            "commands_enabled": False,
+        }
+        settings.update(overrides)
+        return settings
+
+    def _run_real_factory(self, *, session_llm_active: bool, ollama_available: bool) -> dict:
+        class _FakeOllama:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def available(self, timeout_s: float = 1.0) -> bool:
+                return ollama_available
+
+        class _FakeSession:
+            llm_active = session_llm_active
+
+        with patch("vaani.desktop.window.WindowsForegroundApp", return_value=object()), \
+             patch("vaani.dictation.ollama_client.OllamaLLM", _FakeOllama), \
+             patch("vaani.dictation.pipeline.build_session", return_value=_FakeSession()):
+            _app, info = real_factory(
+                self._settings(),
+                on_event=lambda event: None,
+                log=lambda *a, **k: None,
+                is_paused=lambda: False,
+            )
+        return info
+
+    def test_probe_disabled_session_reports_llm_unavailable(self) -> None:
+        info = self._run_real_factory(session_llm_active=False, ollama_available=True)
+        self.assertFalse(info["llm_available"])
+
+    def test_active_session_reports_llm_available(self) -> None:
+        info = self._run_real_factory(session_llm_active=True, ollama_available=True)
+        self.assertTrue(info["llm_available"])
+
+    def test_unreachable_ollama_stays_unavailable_regardless_of_session(self) -> None:
+        info = self._run_real_factory(session_llm_active=True, ollama_available=False)
+        self.assertFalse(info["llm_available"])
+
+
 class PausableHotkeyUnitTests(unittest.TestCase):
     def test_drops_press_only_while_paused(self) -> None:
         inner = FakeHotkey()

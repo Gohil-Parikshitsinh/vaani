@@ -31,6 +31,8 @@ class DictationConfig:
     llm_model: str = "llama3.2:3b"
     llm_timeout_s: float = 1.5
     llm_enabled: bool = True
+    llm_fewshot: int = 2
+    llm_min_words: int = 8
     length_ratio_min: float = 0.5
     length_ratio_max: float = 1.5
     profile: str = "neutral"
@@ -63,6 +65,10 @@ class DictationConfig:
             raise ValueError(f"beam_size must be positive, got {self.beam_size}")
         if self.promote_after <= 0:
             raise ValueError(f"promote_after must be positive, got {self.promote_after}")
+        if not (0 <= self.llm_fewshot <= 5):
+            raise ValueError(f"llm_fewshot must be between 0 and 5, got {self.llm_fewshot}")
+        if self.llm_min_words < 0:
+            raise ValueError(f"llm_min_words must be >= 0, got {self.llm_min_words}")
         if not (self.length_ratio_min < 1 < self.length_ratio_max):
             raise ValueError(
                 "require length_ratio_min < 1 < length_ratio_max, got "

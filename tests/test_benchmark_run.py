@@ -331,13 +331,18 @@ class RunBenchmarkLlmTests(unittest.TestCase):
             "streaming": True, "llm_enabled": True, "language_mode": "forced",
         }
 
+        # 8+ words: DictationConfig's real default llm_min_words=8 would otherwise skip
+        # the LLM call for a short transcript here, same as it would in real dictation --
+        # this test is about the llm_enabled config wiring, not that length-based skip.
+        transcript = "hello there how are you doing today my friend"
+
         def llm_factory(config):
-            return FakeLLM([json.dumps({"text": "Hello there."})])
+            return FakeLLM([json.dumps({"text": "Hello there, how are you doing today, my friend?"})])
 
         payload = run_benchmark(
             data_dir=self.data_dir, config=config, sleep=_no_sleep,
             vad_factory=_energy_vad_factory,
-            transcriber_factory=_fixed_transcriber_factory("hello there"),
+            transcriber_factory=_fixed_transcriber_factory(transcript),
             llm_factory=llm_factory, log=lambda *a, **k: None,
         )
         clip = payload["clips"][0]

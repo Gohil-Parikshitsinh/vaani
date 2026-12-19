@@ -135,7 +135,13 @@ def bench_model(
     over every entry of `texts`, in order, and summarize latency/fallbacks/samples."""
     from vaani.dictation.postprocess import PostProcessor
 
-    config = DictationConfig(llm_enabled=True, llm_model=model, llm_timeout_s=timeout_s)
+    # llm_min_words=0: this benchmark's whole point is measuring `model`'s real LLM-call
+    # latency/fallback rate over every entry of `texts` (see the module docstring), so a
+    # short entry must never be silently skipped by 7A's length-based LLM skip the way a
+    # real dictation session would skip it -- that would under-report `samples`/
+    # `fallback_counts` relative to `len(texts)` and bias the latency stats toward longer
+    # entries only.
+    config = DictationConfig(llm_enabled=True, llm_model=model, llm_timeout_s=timeout_s, llm_min_words=0)
     llm = llm_factory(model, timeout_s=timeout_s)
     postprocessor = PostProcessor(llm, config=config)
 

@@ -23,7 +23,7 @@ from vaani.dictation.interfaces import (
 from vaani.dictation.ollama_client import OllamaLLM
 from vaani.dictation.phonetic import phonetic_key
 from vaani.dictation.pipeline import DictationSession, build_session
-from vaani.dictation.postprocess import CleanupOutcome, PostProcessor
+from vaani.dictation.postprocess import CleanupOutcome, PostProcessor, probe_llm_latency
 from vaani.dictation.profiles import PROFILES, Profile, profile_for_app
 from vaani.dictation.segmenter import Segmenter
 from vaani.dictation.streaming import StreamingTranscriber, UtteranceTranscript
@@ -90,6 +90,7 @@ __all__ = [
     "WhisperTranscriber",
     "PostProcessor",
     "CleanupOutcome",
+    "probe_llm_latency",
     "OllamaLLM",
     "PROFILES",
     "Profile",

@@ -91,14 +91,54 @@ _FEW_SHOTS: list[tuple[str, str]] = [
 ]
 
 
-def _build_messages(raw_text: str, profile: Profile, glossary_terms: list[str]) -> list[dict[str, str]]:
+def _build_messages(
+    raw_text: str,
+    profile: Profile,
+    glossary_terms: list[str],
+    fewshot_count: int = len(_FEW_SHOTS),
+) -> list[dict[str, str]]:
+    """`fewshot_count` (clamped to the number actually available) controls how many of
+    `_FEW_SHOTS` go into the prompt -- 0 for none, up to `len(_FEW_SHOTS)` for all of them.
+    Fewer examples means a shorter prompt and faster inference on a slow model, at the cost
+    of the model seeing fewer of the behaviours it's meant to copy (a real, documented
+    quality tradeoff -- see `DictationConfig.llm_fewshot`)."""
+    count = max(0, min(fewshot_count, len(_FEW_SHOTS)))
     messages: list[dict[str, str]] = [
         {"role": "system", "content": _system_prompt(profile, glossary_terms)}
     ]
-    for user_text, assistant_text in _FEW_SHOTS:
+    for user_text, assistant_text in _FEW_SHOTS[:count]:
         messages.extend(_shot(user_text, assistant_text))
     messages.append({"role": "user", "content": raw_text})
     return messages
+
+
+# 7A: a short, realistic sentence (not a trivial "ping") used to time one synthetic
+# clean-up at startup -- shaped like a real utterance so the probe's prompt length (and
+# therefore its latency) is representative of what `process()` will actually send.
+_PROBE_TEXT = "please schedule the meeting for tomorrow afternoon around three o'clock"
+
+# The probe's own network timeout, deliberately *not* `config.llm_timeout_s`: if it were,
+# a model slower than the dictation budget would simply raise LLMTimeout at exactly that
+# budget, and the probe could never report *how much* slower than budget it is (the log
+# line build_session prints names both numbers). This ceiling only has to be generous
+# enough to measure a real answer once, at startup -- never on a real dictation's path.
+_PROBE_TIMEOUT_S = 20.0
+
+
+def probe_llm_latency(
+    llm: LLM, config: DictationConfig, *, clock: Callable[[], float] = time.perf_counter
+) -> float:
+    """Time one synthetic clean-up call through `llm`, built the same way `process()`
+    builds a real one (same system prompt, few-shot count, schema). Returns the elapsed
+    milliseconds. Raises LLMTimeout/LLMError exactly like `llm.complete()` itself (e.g. if
+    `llm` doesn't even answer within `_PROBE_TIMEOUT_S`) -- the caller (`build_session`'s
+    startup speed probe, see vaani/dictation/pipeline.py) decides what a raised probe, or
+    one that returns but took longer than `config.llm_timeout_s`, means for the rest of the
+    run."""
+    messages = _build_messages(_PROBE_TEXT, PROFILES["neutral"], [], config.llm_fewshot)
+    start = clock()
+    llm.complete(messages, schema=_SCHEMA, timeout_s=_PROBE_TIMEOUT_S)
+    return (clock() - start) * 1000.0
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +226,15 @@ class PostProcessor:
         self._dictionary = dictionary
         self._clock = clock
 
+    @property
+    def llm_active(self) -> bool:
+        """True while this PostProcessor still has an LLM to call for dictation clean-up --
+        False if none was ever wired up, or `build_session()`'s startup speed probe (7A)
+        disabled it for being too slow for this machine's `llm_timeout_s` budget. Read by
+        `DictationSession.llm_active` so `vaani/server/engine.py` can reflect a
+        probe-triggered disable through the existing `llm_available` status field."""
+        return self._llm is not None
+
     def process(
         self,
         raw_text: str,
@@ -208,8 +257,14 @@ class PostProcessor:
         if self._llm is None or not self._config.llm_enabled:
             return self._finish(rules_text, CleanupPath.RULES, rules_text, None, None, language)
 
+        # Cheap, free latency win checked before any LLM call is attempted: short
+        # utterances rarely need a tone rewrite, so skip the call entirely rather than pay
+        # for it regardless of whether the startup speed probe (7A) passed.
+        if len(rules_text.split()) < self._config.llm_min_words:
+            return self._finish(rules_text, CleanupPath.RULES, rules_text, "too_short", None, language)
+
         glossary_for_prompt = _glossary_terms_in(raw_text, self._dictionary)
-        messages = _build_messages(raw_text, resolved_profile, glossary_for_prompt)
+        messages = _build_messages(raw_text, resolved_profile, glossary_for_prompt, self._config.llm_fewshot)
 
         start = self._clock()
         try:

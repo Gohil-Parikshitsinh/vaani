@@ -272,6 +272,15 @@ def real_factory(
         except Exception:  # pragma: no cover - defensive; availability checks should not raise
             logger.exception("LLM availability check failed")
 
+    if llm_available and not session.llm_active:
+        # Ollama is reachable, but build_session()'s startup speed probe (7A) found a test
+        # clean-up took longer than this machine's llm_timeout_s budget and disabled the LLM
+        # for dictation -- reflect that through the same llm_available flag the status API
+        # and desktop UI already read, the same way "Ollama not running" already does,
+        # rather than adding a new status field.
+        llm_available = False
+        log("status: llm_available=False (speed probe disabled LLM clean-up for dictation)")
+
     if not settings["commands_enabled"]:
         selection = None
         command_transformer = None

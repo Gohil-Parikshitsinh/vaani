@@ -1411,3 +1411,49 @@ comfortably bounded (even all six `EventsWebSocketTests` hitting the full timeou
 use well under half of either Python job's own `timeout-minutes` budget) while giving a
 genuinely contended CI host realistic headroom. Full suite re-confirmed: 975 tests, 21s,
 no other change.
+
+# Phase 7: Polish, packaging and the morning hand-off
+
+**Phase 6 is fully complete**: all three CI jobs (`python-windows`, `python-linux`,
+`desktop-app-windows`) green on commit `25fcb17`, including the Tauri build itself
+succeeding on a real Windows runner for the first time. Starting Phase 7 per
+`docs/prompts/P7-polish.md`: 7A/7B/7C/7D (spec says parallel; run sequentially in the
+main checkout per this run's established no-concurrent-agents-in-one-checkout policy),
+then 7E (final docs/README/MORNING.md, serial, last).
+
+## 7A: LLM speed policy -- done
+The real problem: the owner's CPU timed out 12/12 clean-ups with `llama3.2:3b` at the
+default `llm_timeout_s` (1.5s), so every dictation paid the full 1.5s timeout for nothing
+before falling back to the rule-based text anyway.
+- **Startup speed probe**: `build_session()`'s existing warmup block now also times one
+  synthetic clean-up (`postprocess.py`'s new `probe_llm_latency()`, same prompt-building
+  path a real clean-up uses, its own generous 20s network ceiling -- deliberately NOT
+  `llm_timeout_s` itself, so a merely-slow-but-not-hung model still gets measured and
+  reported with real numbers instead of just raising a timeout at the budget). If the
+  probe exceeds `llm_timeout_s`, or raises `LLMTimeout`/`LLMError`, the LLM is disabled
+  for dictation for the rest of the run, with one clear log line either way. Only runs
+  when `warmup=True` (so `/transcribe-file`'s per-request sessions never pay this cost).
+  `vaani/server/engine.py`'s `real_factory()` reflects a probe-triggered disable through
+  the existing `llm_available` status field (`docs/API.md`), the same way "Ollama not
+  running" already does -- no new status field.
+- **`llm_fewshot` (default 2, range 0-5)**: controls how many few-shot example pairs the
+  clean-up system prompt includes -- fewer examples, shorter prompt, faster inference on
+  a slow model (a real, documented accuracy/speed tradeoff, not hidden).
+- **`llm_min_words` (default 8)**: utterances with fewer words than this skip the LLM call
+  entirely (counted on the rule-cleaned text, not raw transcriber output, since that's
+  what's actually being decided -- whether to bother improving it further) -- a free
+  latency win independent of whether the probe passed. `benchmark/llm_bench.py`'s own
+  `DictationConfig` explicitly sets `llm_min_words=0` (with a comment), since that tool's
+  whole job is measuring a model's LLM latency over *every* given text, which this
+  default would otherwise silently defeat for short entries.
+- Voice-edit commands (`vaani/commands/transform.py`) are completely unaffected --
+  confirmed by an empty `git diff --stat vaani/commands/` and all 32 of
+  `test_commands_transform.py`'s own tests passing unmodified.
+Both new `DictationConfig` fields validated in `validate()` the same way existing fields
+are, and get `VAANI_DICT_LLM_FEWSHOT`/`VAANI_DICT_LLM_MIN_WORDS` env overrides for free
+via the existing `from_env()` machinery -- no extra plumbing needed.
+Verified independently by the orchestrator: full suite 1001 tests pass (up from 975, 26
+new), `test_intent.py`/`test_chat.py` still pass, `test_commands_transform.py` (32) and
+`test_dictation_postprocess.py`/`test_dictation_pipeline.py` individually re-run and
+green, `git diff --stat vaani/commands/` empty (confirms commands unaffected). No new
+dependency.
