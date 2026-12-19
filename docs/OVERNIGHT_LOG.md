@@ -1367,3 +1367,29 @@ take longer than 10s -- not just under deliberate stress. Fixed by raising the t
 15 minutes), while giving a real, if occasionally slow, Windows CI run enough headroom
 to pass normally rather than being flagged as a false failure. Full suite re-confirmed:
 975 tests, 22s, no other change.
+
+## `desktop-app-windows`'s first real CI run: a genuine Windows-jsdom localStorage quirk
+The 6D push (`ad0913a`) gave the new `desktop-app-windows` job its first real run on
+`windows-latest`: both Python jobs passed, but the new job itself failed --
+`src/api/__tests__/session.test.ts`'s `discoverSession` describe block (4 of its tests)
+threw `TypeError: Cannot read properties of undefined (reading 'clear')` at `window.
+localStorage.clear()` inside its own `beforeEach`. All 86 other tests across the other 16
+files passed. `window.localStorage` was apparently `undefined` in this file's jsdom
+environment on the real Windows runner, while the identical suite (confirmed by running
+it repeatedly) passes fine in this sandbox's Linux environment -- a real, previously-
+unknown jsdom/platform difference this project doesn't need to fully root-cause, since
+every OTHER place that touches a `Storage` in this codebase (`session.ts`'s own functions,
+and every other test in this same file) always goes through an explicitly injected fake
+`Storage`, never the bare global -- this one `beforeEach` was the sole place relying on
+jsdom to have already attached a working `window.localStorage` by the time a test file's
+code runs.
+Fixed in `desktop-app/src/test/setup.ts`: a small defensive polyfill that installs a
+Map-backed `Storage` implementation on `window.localStorage` if and only if jsdom hasn't
+already provided one, so every test file can rely on a real, working `localStorage`
+regardless of which jsdom version/platform/worker it happens to run under. Verified the
+fix actually addresses the real failure (not just plausible in theory) by temporarily
+forcing `window.localStorage` to `undefined` in `setup.ts` immediately after jsdom would
+normally have set it up (reproducing the exact Windows CI condition) and confirming all
+12 of `session.test.ts`'s own tests still pass with the polyfill in place, then reverting
+that temporary line. Full desktop-app suite re-confirmed clean after the real fix:
+`npm run typecheck`/`lint` 0 errors, `npm test` 90/90 passed, `npm run build` succeeds.
