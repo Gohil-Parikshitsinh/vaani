@@ -1351,3 +1351,19 @@ over-grant, the `sidecar_status` UI gap). Next: push, check the new
 `desktop-app-windows` CI job's first real run (the one thing nothing in this sandbox
 could verify), then proceed to Phase 7 (polish, packaging, MORNING.md hand-off) per
 `docs/prompts/P7-polish.md`.
+
+## CI after the P6-review-fix push: a real (not artificial) Windows WS-timeout flake
+The push of the three P6-review fixes (commit `602e868`) came back with the Linux Python
+job green but the Windows Python job failing on exactly the defensive timeout this same
+branch's P5 work added: `tests/test_server_api.py`'s `_recv_json()` helper (added to
+bound a WebSocket-receive hang under severe CPU contention) hit its 10-second timeout on
+`test_first_message_auth_fallback_accepts_plain_token`, on a real Windows CI run with no
+other sign of contention in that run (unlike the artificial `taskset -c 0` reproduction
+that originally motivated adding the timeout). This means a real Windows CI runner can,
+on its own, occasionally be slow enough for this specific WS-over-`anyio`-portal path to
+take longer than 10s -- not just under deliberate stress. Fixed by raising the timeout to
+30s: still generous relative to the whole `python-windows` job's own 15-minute budget
+(even all six `EventsWebSocketTests` hitting the full timeout would use only 3 of those
+15 minutes), while giving a real, if occasionally slow, Windows CI run enough headroom
+to pass normally rather than being flagged as a false failure. Full suite re-confirmed:
+975 tests, 22s, no other change.
