@@ -243,3 +243,47 @@ Why safest/simplest to change later: the rule is one small pure function,
 purely-romanized "mixed" sentences only needs to loosen this one function (and add a
 vocabulary check) without touching the rest of the sentence set or `load_sentences()`'s
 other invariants.
+
+## 2026-12-19 -- P4B: reuse `MicrophoneSource` instead of driving `sounddevice` directly
+The part file offers a choice ("uses vaani.desktop.audio.MicrophoneSource or sounddevice
+directly -- your choice, document it"). Decision: `benchmark/record.py` uses
+`vaani.desktop.audio.MicrophoneSource` (Phase 2E's always-open input stream, already
+unit-tested, with its pre-roll/resampler/frame-assembly behavior already correct) rather than
+opening a second, independent `sounddevice.InputStream`. The one place this module still
+imports `sounddevice` directly is `_resolve_device_label()`, to look up a human-readable
+device name for the manifest's `device` field (reusing `vaani.desktop.audio.resolve_device`,
+the same lookup `MicrophoneSource.open()` already does internally, rather than re-deriving
+that match logic) -- `MicrophoneSource` does not expose which index it resolved.
+Alternative considered: a second, independent `sounddevice.InputStream` opened directly in
+`record.py` -- rejected as needless duplication of logic (frame assembly, pre-roll handling)
+that Phase 2E already wrote and tested, for no behavioral benefit to the recorder.
+Why safest/simplest to change later: `record.py` only touches `MicrophoneSource` through its
+public `open/start_capture/stop_capture/read/close` interface (the same `AudioSource`
+protocol `tests.desktop_fakes.FakeAudioSource` implements for tests); swapping in a
+recorder-specific capture implementation later would only mean changing what `run()`
+constructs, not `capture_until_stop()`'s logic.
+
+## 2026-12-19 -- P4B: `--redo <id>` ignores `--only`
+`select_todo()` looks a `--redo` id up across the *full* sentence set, regardless of any
+`--only <lang>` filter also passed on the command line, rather than requiring `--only` (if
+given) to match the id's own language group or silently scoping the lookup to it.
+Alternatives considered: (a) require `--redo`'s id to belong to `--only`'s group, erroring
+otherwise -- rejected as an extra, unrequested validation rule that only makes the common
+"I just want to redo this one clip" case more fragile (the id already encodes its own
+language via its prefix); (b) silently ignore `--only` with no documentation -- rejected,
+documented explicitly instead (part file didn't mention the interaction one way or the
+other) so the owner isn't surprised by it.
+Why safest/simplest to change later: the whole rule lives in one `if redo is not None:`
+branch at the top of `select_todo()`; requiring the two flags to agree later is a one-line
+addition there.
+
+## 2026-12-19 -- P4B: silence/clipping thresholds are a judgment call, not measured
+`is_silent()` (RMS < 50 on the int16 scale, whole clip) and `is_clipped()` (>=1% of samples,
+with an absolute floor of 50 samples, at the exact int16 extreme) are reasonable-looking
+constants picked without a real recorded clip to calibrate against (the part file only says
+"warn ... when a just-recorded clip looks silent ... or clipped", not exact numbers).
+Why safest/simplest to change later: both live as named module-level constants
+(`_SILENCE_RMS_THRESHOLD`, `_CLIP_EXTREME_FRACTION_THRESHOLD`, `_CLIP_MIN_EXTREME_SAMPLES`)
+at the top of `benchmark/record.py`, each also exposed as a keyword default on its function,
+so the owner can retune or override them per-call after recording a few real clips, without
+touching call sites.

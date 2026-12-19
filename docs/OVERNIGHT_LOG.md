@@ -281,3 +281,62 @@ side) and need no further action.
   faster or slower than intended, which is fine (duration is advisory, not a hard pass/fail check
   anywhere in this part). Full suite + `test_intent.py` green before committing; push result: see
   the "P4A: benchmark sentence set" commit itself.
+
+## P4B: benchmark recorder
+- [x] `benchmark/record.py`, `tests/test_benchmark_record.py`, `.gitignore`
+  (`benchmark/data/` line added, as the spec requires): done, +44 tests (712 total unittest
+  tests passing, 10 skipped -- same 10 as baseline, no new skips), `python tests/test_intent.py`
+  OK.
+- `python -m benchmark.record [--out benchmark/data] [--only hi] [--redo en_004] [--mic NAME]`:
+  loads `benchmark.load_sentences()`, filters by `--only`/skips ids already in
+  `<out>/manifest.jsonl` (or looks a `--redo` id up across the full set, ignoring `--only` --
+  see docs/DECISIONS.md), then for each: shows the sentence, Enter to start, Enter to stop
+  (real `input()`, a background thread sets a `threading.Event`), a live level meter while
+  recording, saves `<id>.wav` (16 kHz mono 16-bit, via `wave`), appends (or, for `--redo`,
+  rewrites in place) a `manifest.jsonl` line (id, lang, reference, duration, device, date).
+  Warns (prints, never crashes/raises) when a clip looks silent (RMS below a threshold
+  throughout) or clipped (many samples at the int16 extreme); plays nothing back.
+- Reuses `vaani.desktop.audio.MicrophoneSource` (Phase 2E's always-open, pre-roll/resampler
+  input stream) rather than opening a second independent `sounddevice.InputStream` --
+  decision and the one direct `sounddevice` touch-point (`_resolve_device_label`, reusing
+  `resolve_device`) recorded in docs/DECISIONS.md.
+- Every function above the CLI section (`read_manifest_entries`/`write_manifest_entries`/
+  `append_manifest_entry`/`upsert_manifest_entry`/`manifest_ids`/`select_todo`, `is_silent`/
+  `is_clipped`/`clip_warnings`, `build_manifest_entry`/`write_wav_mono16`, and the capture loop
+  `capture_until_stop` which depends only on the `AudioSource` protocol) is pure or
+  fake-driven and unit-tested with in-memory data and `tests.desktop_fakes.FakeAudioSource`;
+  the real microphone (`MicrophoneSource`) and the two real blocking `input()` calls
+  (Enter-to-start/stop) live only in `run()`/`_record_one()`, which the test suite never
+  calls -- enforced by `NoRealIOInTestsTests` (an `ast`-based check that this test file
+  contains no bare-name call to `run`/`_record_one`/`main`, plus a check that those names are
+  never imported into the test module's namespace) and by `SubprocessCliTests` (runs
+  `--help`/a bad `--only` value in a real `python -I` subprocess and asserts `sounddevice` is
+  never in `sys.modules` afterward). This is the exact CI-hang class of bug the P3 review
+  found (a real synthetic Ctrl+C mistaken for a break signal by an unattended console) --
+  this module sends no synthetic input at all, only reads real keyboard Enter presses, and
+  that code path is unreachable from the test suite.
+- Beyond the automated tests, manually smoke-tested the full `run()` flow end-to-end with a
+  monkeypatched `MicrophoneSource` (a fake source, not real hardware) and a monkeypatched
+  `input()`: first run over `--only en` recorded all 25 ids and wrote a 25-line manifest; a
+  second run reported "nothing to record" (resume); `--redo en_003` re-recorded just that one
+  id and left the manifest at 25 lines with `en_003` appearing exactly once (no duplicate).
+- Decisions recorded in docs/DECISIONS.md: reusing `MicrophoneSource` over a second
+  `sounddevice` stream; `--redo` ignoring `--only`; the silence/clipping thresholds are
+  reasonable constants, not yet calibrated against a real recorded clip (named, overridable
+  constants so the owner can retune them after recording a few).
+- Risks/open questions for 4D: the `device` manifest field comes from a best-effort
+  `sounddevice.query_devices()` lookup (falls back to the raw `--mic` string, or `"default"`,
+  if that lookup fails for any reason) -- it has not been checked against a real Windows
+  device list. Silence/clip thresholds are unmeasured judgment calls (see above) and may need
+  retuning once the owner has recorded real clips with his actual microphone/room. The level
+  meter and Enter-to-start/stop pattern were adapted from `tests/live_audio.py` (read-only
+  reference, not edited) but have not been run with a real human pressing Enter at a real
+  keyboard -- only with a monkeypatched `input()` in the smoke test above.
+- Owner-run command: `python -m benchmark.record` (optionally `--out`, `--only hi|gu|mixed|en`,
+  `--redo <id>`, `--mic <name or index>`). Success looks like: for each of the (up to 100)
+  sentences, the sentence text prints, pressing Enter starts a visible level meter, pressing
+  Enter again stops it and prints `saved <id>.wav (Ns)` with no unexpected
+  "looks silent"/"looks clipped" warning (a silent/clipped warning on a clip the owner knows
+  is fine is itself worth noting, since the thresholds are unmeasured); running the command
+  again afterward should print "Nothing to record" for everything already captured.
+- Push: see the "P4B: benchmark recorder" commit itself for the push result.
