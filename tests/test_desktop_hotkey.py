@@ -188,6 +188,60 @@ class ChordStateMachineHoldTests(unittest.TestCase):
         self.assertFalse(machine.needs_menu_mask)
 
 
+_WIN_ALT = {VK_LWIN, VK_RWIN, VK_LMENU, VK_RMENU}
+
+
+def _mask_sends(machine: ChordStateMachine, seq: list[tuple[int, bool, float]]) -> list[int]:
+    """Replays the Windows hook's exact order of operations (read needs_menu_mask BEFORE on_key,
+    then send the mask on a chord Win/Alt key-up) and returns the vks the mask was sent for."""
+    sent = []
+    for vk, is_down, t in seq:
+        pending = machine.needs_menu_mask
+        machine.on_key(vk, is_down, False, t)
+        if not is_down and pending and vk in machine.chord.all_vks and vk in _WIN_ALT:
+            sent.append(vk)
+    return sent
+
+
+class MenuMaskHookOrderTests(unittest.TestCase):
+    """Regression: the mask must still be sent although RELEASE ends the chord in the same call."""
+
+    def _m(self, spec: str = "ctrl+win", mode: str = "hold") -> ChordStateMachine:
+        return ChordStateMachine(_chord(spec), mode, min_hold_ms=100, max_hold_s=60)
+
+    def test_win_released_first(self) -> None:
+        seq = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_LWIN, False, 1), (VK_LCONTROL, False, 1.1)]
+        self.assertEqual(_mask_sends(self._m(), seq), [VK_LWIN])
+
+    def test_ctrl_released_first_then_win(self) -> None:
+        seq = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_LCONTROL, False, 1), (VK_LWIN, False, 1.1)]
+        self.assertEqual(_mask_sends(self._m(), seq), [VK_LWIN])
+
+    def test_tap_is_masked_too(self) -> None:
+        seq = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_LWIN, False, 0.02)]
+        self.assertEqual(_mask_sends(self._m(), seq), [VK_LWIN])
+
+    def test_esc_cancel_then_win_up_masked(self) -> None:
+        seq = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_ESCAPE, True, 0.5), (VK_LWIN, False, 0.6)]
+        self.assertEqual(_mask_sends(self._m(), seq), [VK_LWIN])
+
+    def test_toggle_mode_masks_both_presses(self) -> None:
+        press = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_LWIN, False, 0.3), (VK_LCONTROL, False, 0.3)]
+        again = [(k, d, t + 5) for k, d, t in press]
+        self.assertEqual(_mask_sends(self._m(mode="toggle"), press + again), [VK_LWIN, VK_LWIN])
+
+    def test_plain_win_tap_is_not_masked(self) -> None:
+        m = self._m()
+        used = [(VK_LCONTROL, True, 0), (VK_LWIN, True, 0), (VK_LWIN, False, 1), (VK_LCONTROL, False, 1)]
+        self.assertEqual(_mask_sends(m, used), [VK_LWIN])
+        # afterwards the user's normal Win tap must still open the Start menu
+        self.assertEqual(_mask_sends(m, [(VK_LWIN, True, 3), (VK_LWIN, False, 3.1)]), [])
+        self.assertFalse(m.needs_menu_mask)
+
+    def test_f9_never_masked(self) -> None:
+        self.assertEqual(_mask_sends(self._m("f9"), [(0x78, True, 0), (0x78, False, 1)]), [])
+
+
 class ChordStateMachineToggleTests(unittest.TestCase):
     def test_toggle_requires_a_second_full_press_to_release(self) -> None:
         machine = ChordStateMachine(_chord(), "toggle", min_hold_ms=100, max_hold_s=60)
