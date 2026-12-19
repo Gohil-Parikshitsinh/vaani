@@ -1569,3 +1569,31 @@ other restructuring).
 Verified independently by the orchestrator: `VAANI_WAKE`/`VAANI_WAKE_THRESHOLD` really
 are read exactly as the doc describes (`grep` against `vaani/config.py`/`vaani/wake.py`
 confirms both). Full suite re-run: 1042 tests, unaffected (docs-only change).
+
+## 7B's CI fallout: a real Windows file-locking bug in a pre-existing test class
+7B's own push (`28e9e7c`) came back with Windows CI failing 9 tests in
+`test_server_cli.MainWiringTests`, all `PermissionError: [WinError 32] The process
+cannot access the file because it is being used by another process:
+'...\\logs\\vaani.log'` during that test's own `tempfile.TemporaryDirectory.cleanup()`.
+Root cause: 7B's `main()` now really calls `vaani.logging_setup.setup_logging()`
+(not mocked -- `MainWiringTests` only fakes `Engine`/`create_app`/`uvicorn.run`), which
+attaches a real `RotatingFileHandler` to the *process-global* root logger, opened
+against a file under that test's own `VAANI_HOME` temp directory -- and nothing in
+`MainWiringTests` ever closed that handler afterward, so it stayed open, still holding
+the file, when the test's own temp-directory cleanup tried to remove it. On POSIX,
+deleting a file some other handle still has open succeeds anyway (the inode just stays
+alive until the last handle closes); on Windows it does not. 7B's own new test file
+(`tests/test_logging_setup.py`) already has a careful `_LoggingSetupTestCase.tearDown()`
+that closes and removes any handler carrying the module's `_vaani_logging_setup` marker
+-- but `test_server_cli.py` (pre-existing, written before 7B's logging work touched
+`main()`) was never updated with the same pattern, since nothing about its own code
+changed, only a new real side effect of the function it already calls.
+Fixed by adding the identical close-and-remove-handler cleanup to `MainWiringTests.
+setUp()`, registered via `addCleanup` so it runs (LIFO order) before the temp directory's
+own cleanup. Verified directly (not just "should work"): ran the whole class
+programmatically and confirmed zero handlers carrying the marker remain attached to the
+root logger afterward. `vaani/desktop/app.py`'s own test suite was checked and does not
+have the same latent bug -- no test there calls the real `app.main()` in-process with a
+real temp-dir-backed `VAANI_HOME` (`MainRoutingTests` mocks `app.main` itself;
+`SubprocessCliTests` uses real subprocesses, whose own process exit closes every handle
+naturally). Full suite re-confirmed: 1042 tests pass.

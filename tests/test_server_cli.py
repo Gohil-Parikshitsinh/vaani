@@ -18,6 +18,7 @@ Three layers, cheapest/most-isolated first:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import signal
 import socket
@@ -247,13 +248,36 @@ class MainWiringTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
+        # `main()` really calls `vaani.logging_setup.setup_logging()` (Phase 7B), which
+        # attaches a real `RotatingFileHandler` to the root logger -- opened against a
+        # file under `self._tmp.name`/`logs/`. That handler is never closed by `main()`
+        # itself (by design: it needs to keep logging for the lifetime of the process),
+        # so it is still open, holding the file, when this test's own `self._tmp.cleanup()`
+        # tries to remove that same directory. On POSIX, deleting an open file succeeds
+        # anyway (the inode just stays alive until the last handle closes); on Windows it
+        # does not -- `shutil.rmtree()` raises `PermissionError: [WinError 32]` -- found by
+        # a real Windows CI run, not reproducible on Linux/this sandbox at all. Closing and
+        # removing the handler here, registered so it runs (LIFO `addCleanup` order)
+        # BEFORE `self._tmp.cleanup()`, avoids the whole class of problem rather than only
+        # this one path -- same pattern `tests/test_logging_setup.py`'s own
+        # `_LoggingSetupTestCase.tearDown()` already uses for its own, more direct tests of
+        # `setup_logging()`.
         self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(self._close_logging_handlers)
         self._env_patch = mock.patch.dict(os.environ, {"VAANI_HOME": self._tmp.name})
         self._env_patch.start()
         self.addCleanup(self._env_patch.stop)
         for var in _ENV_OVERRIDE_VARS:
             os.environ.pop(var, None)
         self.addCleanup(self._clear_override_vars)
+
+    @staticmethod
+    def _close_logging_handlers() -> None:
+        root = logging.getLogger()
+        for handler in list(root.handlers):
+            if getattr(handler, "_vaani_logging_setup", False):
+                root.removeHandler(handler)
+                handler.close()
 
     def _clear_override_vars(self) -> None:
         for var in _ENV_OVERRIDE_VARS:
