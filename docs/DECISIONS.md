@@ -537,3 +537,54 @@ Why safest/simplest to change later: a two-line timestamp-placement change per r
 covered by a new regression test (`TotalMsExcludesSimulatedSpeakingTimeTests`) that uses a
 fake clock advancing exactly on `sleep()` calls, so the distinction is cheap to re-verify
 if the runners are restructured again.
+
+## 2026-12-19 -- P5A: four settings fields have no home in DesktopSettings/DictationConfig
+The 5A bullet lists "whisper model, ..., tone-profile overrides per app exe, commands
+on/off" among settings.json's user-editable fields, but none of the three are an actual
+field of `DesktopSettings`/`DictationConfig`: Whisper model *size* is `build_session()`'s
+own `whisper_model` keyword (`vaani/dictation/pipeline.py`), the voice-command on/off
+switch is `DictationApp`'s own `commands_enabled` constructor flag (Phase 3D,
+`vaani/desktop/app.py`), and the per-app-exe tone override table is the `overrides`
+mapping `vaani.dictation.profiles.profile_for_app` already accepts but nothing persists.
+A fourth, `history_enabled`, is 5A's own new on/off switch for `HistoryStore` (the bullet
+explicitly says to reuse `SettingsStore` for it, not invent a second mechanism).
+Decision: `vaani/server/store.py` keeps these four in one small, explicit
+`_EXTRA_DEFAULTS` dict alongside the two dataclasses' field names, and validates them
+directly in `_validate()` (non-empty string; bool; dict of exe -> a name present in
+`vaani.dictation.profiles.PROFILES`) instead of trying to force them into
+`DesktopSettings`/`DictationConfig` (which are out of this part's file list and whose own
+validation would have to change to accept a field it has no other use for).
+Alternatives considered: (a) add real `whisper_model`/`commands_enabled` fields to
+`DesktopSettings`/`DictationConfig` themselves -- rejected, both modules are outside 5A's
+file list and are also Phase 2/3's real engine-construction dataclasses, which must not
+gain a field only the not-yet-built 5B/5C care about; (b) drop the three ambiguous fields
+from settings.json entirely until 5B defines where they belong -- rejected, the 5A bullet
+names them explicitly and 5B (engine wrapper) needs a persisted value for all three to
+build the engine from settings.json alone, not just from CLI flags every launch.
+Why safest/simplest to change later: `_EXTRA_DEFAULTS` is one module-level dict and three
+`isinstance`/membership checks in `_validate()`; if any of the three concepts is ever
+promoted to a real dataclass field, deleting its entry here and adding it to
+`_DESKTOP_FIELDS`/`_DICTATION_FIELDS` is the only change needed in this module.
+
+## 2026-12-19 -- P5A: needs_restart fields are exactly hotkey/hotkey_mode/command_hotkey/mic_device/whisper_model
+The 5A bullet says "model/mic/hotkey changes need an engine restart" without naming every
+settings.json field precisely. Decision: `RESTART_FIELDS = {"hotkey", "hotkey_mode",
+"command_hotkey", "mic_device", "whisper_model"}` -- the three literal "hotkey" fields
+(main chord, its hold/toggle mode, and the separate command chord, since all three can
+only take effect through `WindowsHotkeyListener.__init__`'s one-time chord-overlap
+validation and Win32 registration), the microphone device (`MicrophoneSource.open()` is
+only called once per engine run), and the Whisper model size ("model" in the bullet --
+`WhisperTranscriber` loads the model once at construction and is expensive to swap).
+`llm_model`/`llm_enabled`/`llm_timeout_s` are deliberately NOT in this set: `OllamaLLM` is
+a cheap HTTP client wrapper the postprocessor can plausibly swap live, with no loaded
+model or OS handle to tear down -- 5B's choice to make if it turns out there's a reason
+to restart for those too. `commands_enabled` and `tone_profile_overrides` are also not in
+this set: both are read per-utterance / per-release (a plain flag check and a dict
+lookup), not resources opened once at startup.
+Alternative considered: including every settings.json field whose name contains "model"
+or that is plausibly expensive, as a blanket conservative default -- rejected as needless
+restart churn for `llm_model`/`llm_timeout_s`, which 5B can change without tearing down
+the hotkey listener or microphone stream at all.
+Why safest/simplest to change later: `RESTART_FIELDS` is one frozenset constant in
+`vaani/server/store.py`; 5B/5C can tighten or loosen it without touching `patch()`'s logic,
+which only ever does `key in RESTART_FIELDS`.

@@ -575,3 +575,57 @@ clips are handled without crashing; `record.py`'s manifest resume/`--redo` logic
 `report.py`'s README marker-replacement cannot corrupt the file; and `llm_bench.py`'s
 newest-results-file auto-discovery always reports its source file so a mismatch would be
 visible, not silent. Only the one defect above required a code change.
+
+## P5A: settings and history store
+- [x] `vaani/server/__init__.py`, `vaani/server/store.py`, `tests/test_server_store.py`:
+  done, +60 tests (878 total unittest tests passing, 10 skipped -- same 10 as baseline, no
+  new skips), `python tests/test_intent.py` OK. Ran in parallel with no other agent in this
+  directory, per the 5A task's own parts-and-order note (5A/5B parallel, 5C/5D after).
+- `app_data_dir()`: `%APPDATA%\Vaani` on Windows, `~/.config/vaani` elsewhere, `VAANI_HOME`
+  overrides both; `settings_path()`/`history_path()`/`dictionary_path()` all live in that
+  one folder so 5B/5C's `Dictionary(dictionary_path())` always matches
+  `SettingsStore`/`HistoryStore`.
+- `SettingsStore`: `settings.json` holds 13 fields -- 5 from `DesktopSettings` (hotkey,
+  hotkey_mode, command_hotkey, mic_device, beeps), 4 from `DictationConfig` (language,
+  llm_enabled, llm_model, llm_timeout_s), and 4 with no dataclass home (whisper_model,
+  commands_enabled, tone_profile_overrides, history_enabled -- see the "P5A: four settings
+  fields" entry in docs/DECISIONS.md). Precedence defaults -> settings.json -> env vars ->
+  CLI flags, implemented as `load()` (file over defaults) and `effective(environ,
+  cli_overrides)` (adds env vars, reusing `DesktopSettings.from_env()`/
+  `DictationConfig.from_env()` for the fields they own, then `cli_overrides`).
+  Validation reuses `DesktopSettings`/`DictationConfig`'s own `__post_init__` by
+  constructing real instances from the merged values; the 4 extra fields get their own
+  small checks. An invalid/corrupt file is copied to `settings.json.bad` and defaults are
+  used, logged via `logging.getLogger(__name__).warning(...)`, never raised. Writes go
+  through a temp file + `os.replace()`. `patch(changes) -> (new_settings, needs_restart)`
+  rejects unknown keys and invalid merged values (writing nothing); `needs_restart` is
+  true iff a changed field is in `RESTART_FIELDS = {hotkey, hotkey_mode, command_hotkey,
+  mic_device, whisper_model}` and its value actually changed (see the "P5A: needs_restart
+  fields" DECISIONS.md entry for why llm_model/commands_enabled/tone_profile_overrides are
+  excluded).
+- `HistoryStore`: SQLite `history.db` (`id, created_at, app, language, raw_text,
+  final_text, path, timings` -- timings is one JSON-encoded TEXT column). Enabled by
+  default; `enabled` is a callable re-checked on every `add()` (wire it to
+  `SettingsStore.history_enabled` so toggling the one shared setting takes effect without
+  recreating the store). `list(limit, offset, query)` does a case-insensitive,
+  wildcard-escaped substring search over `final_text` only. Retention (last 1000 entries,
+  `MAX_HISTORY_ENTRIES`) is enforced by one `DELETE ... WHERE id NOT IN (SELECT id ...
+  ORDER BY id DESC LIMIT ?)` right inside `add()`, keyed on the integer primary key
+  (insertion order) rather than `created_at`, so same-millisecond inserts or clock skew
+  can never make trimming or "most recent first" ambiguous.
+- Dictionary: no new code (`vaani.dictation.dictionary.Dictionary` reused as-is, per the
+  task); `dictionary_path()` is the one shared helper so 5B/5C construct
+  `Dictionary(dictionary_path())`.
+- Decisions recorded in docs/DECISIONS.md: the four fields with no dataclass home, and the
+  exact needs_restart field set and why llm/commands/tone-override fields are excluded
+  from it.
+- Risks/open questions for 5B/5C: (1) `effective()`'s CLI-flag layer is a plain dict
+  parameter (`cli_overrides`) -- 5D still has to write the actual `argparse`/CLI-flag ->
+  dict mapping; (2) whether `llm_model`/`llm_timeout_s` changes should eventually also
+  trigger a restart is 5B's call once the real `Engine` wrapper exists to observe it;
+  (3) `tone_profile_overrides` has no environment-variable form (a dict doesn't fit one
+  env var) -- only settings.json/`patch()` can set it, which should be fine for 5C's PATCH
+  /settings endpoint but is worth 5B/5C double-checking against their own needs.
+- Nothing for the owner to test live yet (pure logic, no Win32/mic/network); the only
+  owner-visible effect so far would be a `settings.json`/`history.db` file appearing
+  under `%APPDATA%\Vaani` once 5B/5C/5D wire this store into `python -m vaani serve`.
