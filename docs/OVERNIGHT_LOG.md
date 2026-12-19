@@ -996,3 +996,39 @@ All four fixes applied directly (not by a subagent, given their small, surgical 
 the value of verifying each regression test against the pre-fix code by hand). Full suite
 re-run after all four fixes: 973 tests pass (973 = 970 + 2 new `Engine` tests + 1 new
 `_write_session_file` test), 10 skipped, `test_intent.py`/`test_chat.py` OK.
+
+## P5 review-fix push: CI timeout caused by the new session.json regression test
+The push of the four fixes above (commit `549d45f`) hit both CI jobs' `timeout-minutes`
+safety nets (10 min Linux, 15 min Windows) instead of completing normally -- the run ends
+up reported as `conclusion: cancelled`, not `failure`, so this needed `gh api .../jobs/<id>
+/logs` to actually see where execution stopped, rather than reading a failed-test
+traceback. The log showed every test up through and including
+`test_server_api.EventsWebSocketTests.test_client_ping_does_not_break_the_connection`
+(the last test in that file) completing normally, then nothing further until the
+timeout -- i.e. it got stuck at the very start of the next file in discovery order,
+`tests/test_server_cli.py`, which is exactly where the new
+`WriteSessionFileTests.test_concurrent_rewrite_never_exposes_a_torn_or_missing_file` test
+lives.
+Root cause: that test used a *fixed iteration count* (2000 writer iterations, 4 busy-
+spinning reader threads with no backoff) to reproduce the torn-read race, which took about
+a second on this sandbox's hardware but is unbounded in wall-clock time on a slower or
+more contended CI runner -- GitHub-hosted runners (and especially ones already shared
+across concurrent jobs, as this overnight run's CI has been throughout the night) can be
+many times slower per-syscall than this sandbox, particularly for the mkstemp+write+chmod
++os.replace sequence repeated 2000 times while 4 reader threads contend for the GIL and
+the same file. This was not a deadlock, just a test whose own running time scaled with
+iteration count instead of wall-clock budget -- the same category of mistake the Phase 4
+benchmark tests and Phase 3's live-hotkey tests were already careful to avoid, just missed
+here under review-fix time pressure.
+Fix: rewrote the test to run the writer for a fixed *time budget* (1 real-time second)
+instead of a fixed iteration count, and dropped from 4 reader threads to 1 (the
+independent reviewer's own original reproduction needed only one writer and one reader to
+see ~87% failure rates against the old buggy code, so 4 was never necessary for
+confidence, only for raw iteration throughput). Also added explicit
+`assertFalse(thread.is_alive())` checks after each `join()` so a genuine hang would fail
+clearly and fast instead of silently passing-via-timeout or (as happened here) running out
+the whole CI job. Reconfirmed after the fix: the test completes in about 1 second locally,
+and reliably fails against the old non-atomic `_write_session_file` (reintroduced
+temporarily to verify, then restored) in the same ~1 second. Full suite: 973 tests, 23s
+total, no change to pass/fail counts. Pushed as a follow-up commit; CI is expected to
+complete well within both jobs' timeouts this time.

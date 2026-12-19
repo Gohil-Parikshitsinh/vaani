@@ -95,12 +95,18 @@ class WriteSessionFileTests(unittest.TestCase):
         `_write_session_file` must replace it atomically (temp file + `os.replace()`,
         matching `SettingsStore._write_atomic()`'s own pattern) rather than truncating it
         in place -- otherwise a reader polling for the server to come up (e.g. the desktop
-        app) can observe an empty or invalid-JSON file mid-write. Reproduced by hammering a
-        concurrent writer and reader against the same path and asserting every read the
-        reader completed was either entirely absent (file not yet created) or valid,
-        complete JSON -- never a truncated/partial read.
+        app) can observe an empty or invalid-JSON file mid-write. Reproduced with a single
+        writer thread and a single reader thread hammering the same path (the independent
+        review's own reproduction needed no more than that to see ~87% torn/invalid-JSON
+        reads against the old plain-`write_text` version) for a short, fixed wall-clock
+        budget rather than a fixed iteration count, so this test's own running time does
+        not depend on the host's CPU/disk speed -- a slow or contended CI runner simply
+        completes fewer iterations in the same budget, instead of the test running far
+        longer (or appearing to hang) there than it does locally.
         """
         import threading
+
+        budget_s = 1.0
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "session.json"
@@ -108,13 +114,15 @@ class WriteSessionFileTests(unittest.TestCase):
 
             stop = threading.Event()
             errors: list[str] = []
-            iterations = 2000
 
             def writer() -> None:
-                for i in range(iterations):
+                deadline = time.monotonic() + budget_s
+                i = 0
+                while time.monotonic() < deadline:
                     server_main._write_session_file(
                         path, token=f"token-{i}", host="127.0.0.1", port=1000 + i
                     )
+                    i += 1
                 stop.set()
 
             def reader() -> None:
@@ -135,13 +143,15 @@ class WriteSessionFileTests(unittest.TestCase):
                         errors.append(f"read incomplete payload: {payload!r}")
 
             writer_thread = threading.Thread(target=writer)
-            reader_threads = [threading.Thread(target=reader) for _ in range(4)]
-            for t in reader_threads:
-                t.start()
+            reader_thread = threading.Thread(target=reader)
+            reader_thread.start()
             writer_thread.start()
-            writer_thread.join(timeout=30)
-            for t in reader_threads:
-                t.join(timeout=5)
+
+            join_timeout = budget_s + 10.0
+            writer_thread.join(timeout=join_timeout)
+            self.assertFalse(writer_thread.is_alive(), "writer thread did not finish in time")
+            reader_thread.join(timeout=5.0)
+            self.assertFalse(reader_thread.is_alive(), "reader thread did not finish in time")
 
             self.assertEqual(errors, [])
 
