@@ -22,8 +22,8 @@ tests/: test_intent.py, test_chat.py   diagnose.py (mic + wake score check)   do
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
 system commands, spoken Q&A via Ollama, Hindi/Gujarati commands.
-Next: dictation mode -> LLM post-processing with guardrails -> SQLite dictionary -> voice edit commands
--> FastAPI/WebSocket backend -> Tauri/React app -> benchmark (real WER and latency).
+Next: follow docs/PLAN.md (phases 1-7: dictation core, live dictation CLI, voice edit commands, benchmark,
+FastAPI/WebSocket backend, Tauri/React app, polish). Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.
