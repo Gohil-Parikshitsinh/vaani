@@ -21,6 +21,7 @@ from typing import Callable
 
 from vaani.desktop.interfaces import HotkeyError, HotkeyEvent
 from vaani.desktop.settings import DesktopSettings
+from vaani.desktop.win32 import INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP
 
 # --------------------------------------------------------------------------------------------
 # Virtual-key codes (stable, documented Windows constants -- safe to use at import time; no
@@ -264,9 +265,10 @@ _WM_SYSKEYUP = 0x0105
 _WM_QUIT = 0x0012
 _LLKHF_INJECTED = 0x10
 
-_INPUT_KEYBOARD = 1
-_KEYEVENTF_KEYUP = 0x0002
 _VK_MENU_MASK = 0xE8  # unassigned VK used purely to stop the Start menu / menu bar activation
+
+# INPUT/KEYBDINPUT, INPUT_KEYBOARD and KEYEVENTF_KEYUP are shared with inject.py (both build
+# SendInput's INPUT structures) and live in vaani/desktop/win32.py.
 
 
 class KBDLLHOOKSTRUCT(ctypes.Structure):
@@ -279,46 +281,6 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
         ("time", wintypes.DWORD),
         ("dwExtraInfo", ctypes.c_size_t),
     ]
-
-
-class MOUSEINPUT(ctypes.Structure):
-    _fields_ = [
-        ("dx", wintypes.LONG),
-        ("dy", wintypes.LONG),
-        ("mouseData", wintypes.DWORD),
-        ("dwFlags", wintypes.DWORD),
-        ("time", wintypes.DWORD),
-        ("dwExtraInfo", ctypes.c_size_t),
-    ]
-
-
-class KEYBDINPUT(ctypes.Structure):
-    _fields_ = [
-        ("wVk", wintypes.WORD),
-        ("wScan", wintypes.WORD),
-        ("dwFlags", wintypes.DWORD),
-        ("time", wintypes.DWORD),
-        ("dwExtraInfo", ctypes.c_size_t),
-    ]
-
-
-class HARDWAREINPUT(ctypes.Structure):
-    _fields_ = [
-        ("uMsg", wintypes.DWORD),
-        ("wParamL", wintypes.WORD),
-        ("wParamH", wintypes.WORD),
-    ]
-
-
-class _INPUT_UNION(ctypes.Union):
-    # Must include mi/hi even though we only ever send ki, or ctypes computes the wrong union
-    # (and therefore struct) size -- SendInput rejects/mis-reads an INPUT whose cbSize is wrong.
-    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
-
-
-class INPUT(ctypes.Structure):
-    _anonymous_ = ("u",)
-    _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
 
 
 _user32_dll = None
@@ -366,10 +328,10 @@ def _send_menu_mask_key() -> None:
     menu bar. dwExtraInfo is left at 0; the hook identifies this as injected via the OS-set
     LLKHF_INJECTED flag, not via dwExtraInfo."""
     user32 = _user32()
-    down = INPUT(type=_INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=_VK_MENU_MASK, wScan=0, dwFlags=0, time=0, dwExtraInfo=0))
+    down = INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=_VK_MENU_MASK, wScan=0, dwFlags=0, time=0, dwExtraInfo=0))
     up = INPUT(
-        type=_INPUT_KEYBOARD,
-        ki=KEYBDINPUT(wVk=_VK_MENU_MASK, wScan=0, dwFlags=_KEYEVENTF_KEYUP, time=0, dwExtraInfo=0),
+        type=INPUT_KEYBOARD,
+        ki=KEYBDINPUT(wVk=_VK_MENU_MASK, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0),
     )
     array = (INPUT * 2)(down, up)
     sent = user32.SendInput(2, array, ctypes.sizeof(INPUT))

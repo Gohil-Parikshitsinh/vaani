@@ -15,6 +15,16 @@ from enum import Enum
 
 from vaani.desktop.interfaces import AppInfo, InjectMethod, InjectResult
 from vaani.desktop.settings import DesktopSettings
+from vaani.desktop.win32 import (
+    BOOL as _BOOL,
+    DWORD as _DWORD,
+    HANDLE as _HANDLE,
+    INPUT,
+    INPUT_KEYBOARD,
+    KEYBDINPUT,
+    KEYEVENTF_KEYUP,
+    UINT as _UINT,
+)
 
 # ---------------------------------------------------------------------------
 # Pure logic -- no ctypes.windll here, so this half is fully testable on Linux.
@@ -175,65 +185,15 @@ def chunk(events: list[KeyEvent], size: int) -> list[list[KeyEvent]]:
 # time, so `import vaani.desktop.inject` stays clean on Linux.
 # ---------------------------------------------------------------------------
 
-KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
-INPUT_KEYBOARD = 1
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
 TOKEN_QUERY = 0x0008
 TOKEN_ELEVATION = 20  # TOKEN_INFORMATION_CLASS.TokenElevation
 
 _MODIFIER_VKS = (VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN)
-
-# Explicit fixed-width ctypes aliases. We deliberately do NOT use ctypes.wintypes: its
-# DWORD/ULONG are plain c_ulong, which is 8 bytes on 64-bit Linux (native "unsigned long")
-# but must be 4 bytes to match the real Win32 ABI on every platform. Defining our own gives
-# the correct struct layout (and the right ctypes.sizeof(INPUT)) regardless of host OS.
-_DWORD = ctypes.c_uint32
-_WORD = ctypes.c_uint16
-_LONG = ctypes.c_int32
-_UINT = ctypes.c_uint32
-_BOOL = ctypes.c_int32
-_HANDLE = ctypes.c_void_p
-
-
-class KEYBDINPUT(ctypes.Structure):
-    _fields_ = [
-        ("wVk", _WORD),
-        ("wScan", _WORD),
-        ("dwFlags", _DWORD),
-        ("time", _DWORD),
-        ("dwExtraInfo", ctypes.c_void_p),
-    ]
-
-
-class MOUSEINPUT(ctypes.Structure):
-    _fields_ = [
-        ("dx", _LONG),
-        ("dy", _LONG),
-        ("mouseData", _DWORD),
-        ("dwFlags", _DWORD),
-        ("time", _DWORD),
-        ("dwExtraInfo", ctypes.c_void_p),
-    ]
-
-
-class HARDWAREINPUT(ctypes.Structure):
-    _fields_ = [
-        ("uMsg", _DWORD),
-        ("wParamL", _WORD),
-        ("wParamH", _WORD),
-    ]
-
-
-class _INPUTUnion(ctypes.Union):
-    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT), ("hi", HARDWAREINPUT)]
-
-
-class INPUT(ctypes.Structure):
-    _anonymous_ = ("u",)
-    _fields_ = [("type", _DWORD), ("u", _INPUTUnion)]
-
+# INPUT/KEYBDINPUT (shared with hotkey.py, both building SendInput's INPUT structures) and
+# DWORD/UINT/BOOL/HANDLE are imported from win32.py above.
 
 _user32_dll: ctypes.WinDLL | None = None
 _kernel32_dll: ctypes.WinDLL | None = None
