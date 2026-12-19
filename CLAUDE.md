@@ -41,25 +41,25 @@ tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inje
   test_desktop_audio.py, test_desktop_app.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py,
   live_audio.py (owner-run live checks for the desktop layer)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
+.github/workflows/ci.yml (Windows + Linux CI)   requirements-dev.txt (test-only deps)   docs/CI.md,
+docs/OVERNIGHT_LOG.md, docs/DECISIONS.md (overnight autonomous run: progress log and judgment calls)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
 system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1G done: dictation contracts/config/
 tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching, streaming
 Whisper transcriber, Ollama LLM post-processor with guardrails/fallback, and the `DictationSession` pipeline +
-file CLI joining all of it (`python -m vaani.dictation clip.wav`). Phase 2A-2E done on branch `phase2`:
-desktop contracts/settings/fakes, global hotkey (chord state machine + Win32 keyboard hook), text injection
-(SendInput typing + clipboard paste), active-app detection (foreground window + elevation), microphone
-capture (frame assembler + resampler + pre-roll gate) -- all logic unit-tested on Linux; the Win32/hardware
-layers are untested live (owner's PC only). Phase 2F done: `DictationApp`/`python -m vaani dictate` joins
-2B-2E with the `DictationSession` pipeline (one controller thread owns the session and audio reads; hotkey
-press/release/cancel -> capture -> transcribe -> clean up -> inject, with per-stage timings printed and
-repeated audio errors stopping the app safely) -- fully unit-tested on Linux with fakes; the end-to-end app has
-been run on Windows by the owner: works end to end with --no-llm (2026-12-19), after fixing the Start-menu mask
-and a controller backlog that defeated streaming. Phase 2 done; merged into dev and main.
-Next: Phase 4 benchmark (real WER/latency; also decides the LLM model/timeout, since llama3.2:3b timed out
-12/12 at 1.5 s on the owner's CPU) and Phase 3 voice edit commands; see docs/PLAN.md. Remaining live checks:
-Hindi/Gujarati dictation quality, long text (paste path), admin windows. Update this status after each phase.
+file CLI joining all of it (`python -m vaani.dictation clip.wav`). Phase 2 (2A-2F) done, merged into dev and
+main: desktop contracts/settings/fakes, global hotkey, text injection, active-app detection, microphone
+capture, and `DictationApp`/`python -m vaani dictate` joining them with the `DictationSession` pipeline --
+tested end to end on the owner's Windows PC with `--no-llm` (two live bugs found and fixed: the Start-menu
+mask, a controller backlog that defeated streaming).
+Overnight autonomous run (branch `overnight`, see docs/OVERNIGHT_LOG.md for live progress): P0 CI on Windows
+done (GitHub Actions: Windows + Linux jobs run the full suite and both CLIs' `--help` on every push/PR to
+overnight/dev/main). Next: P3 voice edit commands, P4 benchmark, P5 backend, P6 desktop app, P7 polish, in
+that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining Phase-2 live checks (not
+urgent): Hindi/Gujarati dictation quality, long text (paste path), admin windows. Update this status after
+each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

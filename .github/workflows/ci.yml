@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [overnight, dev, main]
+  pull_request:
+    branches: [overnight, dev, main]
+  workflow_dispatch:
+
+jobs:
+  python-windows:
+    name: Python tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run intent tests
+        run: python tests/test_intent.py
+
+      - name: Check dictate CLI --help (no heavy imports)
+        run: python -m vaani dictate --help
+
+      - name: Check dictation file CLI --help (no heavy imports)
+        run: python -m vaani.dictation --help
+
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-windows-test-output
+          path: |
+            **/*.log
+          if-no-files-found: ignore
+
+  python-linux:
+    name: Python tests (Linux, fast sanity)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run intent tests
+        run: python tests/test_intent.py
+
+      - name: Check dictate CLI --help (no heavy imports)
+        run: python -m vaani dictate --help
+
+      - name: Check dictation file CLI --help (no heavy imports)
+        run: python -m vaani.dictation --help
+
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-linux-test-output
+          path: |
+            **/*.log
+          if-no-files-found: ignore
+
+  # desktop-app-windows:
+  #   Added by Phase 6 (desktop-app/): Node LTS + Rust stable on windows-latest,
+  #   `npm ci`, `npm run build`, `npm run tauri build`, upload the installer artifact.

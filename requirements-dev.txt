@@ -1,0 +1,2 @@
+# Test-only dependencies (not needed to run Vaani itself). Installed by CI and by developers
+# running the test suite locally.
