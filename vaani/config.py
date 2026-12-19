@@ -5,7 +5,7 @@ SAMPLE_RATE = 16000
 FRAME = 1280  # 80 ms at 16 kHz; the frame size openWakeWord expects
 
 # Wake word: a built-in openWakeWord model name ("hey_jarvis", "alexa", "hey_mycroft")
-# or a path to a custom .onnx model (e.g. one you trained for "donna").
+# or a path to a custom .onnx model (e.g. a "hey vaani" model you trained).
 WAKE_MODEL = os.getenv("VAANI_WAKE", "hey_jarvis")
 WAKE_THRESHOLD = float(os.getenv("VAANI_WAKE_THRESHOLD", "0.5"))
 

@@ -20,7 +20,7 @@ class Action:
 
 _PUNCT = str.maketrans({c: " " for c in string.punctuation + "।॥…“”‘’"})
 
-WAKE_TOKENS = {"jarvis", "donna", "hey", "ok", "okay", "जार्विस", "डोना"}
+WAKE_TOKENS = {"jarvis", "vaani", "hey", "ok", "okay", "जार्विस", "वाणी"}
 OPEN_VERBS = {
     "open", "launch", "start", "run", "show",
     "खोलो", "खोल", "खोलें", "खोलिए", "चालू", "शुरू", "चलाओ",
@@ -99,7 +99,7 @@ def parse(text):
     return None
 
 
-_WAKE_PREFIX = re.compile(r"^\s*(?:hey|ok|okay)?[\s,]*(?:jarvis|donna)[\s,.!]*", re.I)
+_WAKE_PREFIX = re.compile(r"^\s*(?:hey|ok|okay)?[\s,]*(?:jarvis|vaani)[\s,.!]*", re.I)
 _SPLIT = re.compile(r"\s*(?:,|;|\band then\b|\bthen\b|\band\b|और|फिर)\s*", re.I)
 
 # Whisper's go-to hallucinations on silence/noise, and short acknowledgements: never sent to the LLM.

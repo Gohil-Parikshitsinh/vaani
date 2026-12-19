@@ -83,6 +83,11 @@ assert len(acts) == 1 and acts[0].arg.endswith("q=tom+and+jerry"), acts
 acts = intent.parse_all("add 5 and 7")
 assert len(acts) == 1 and acts[0].arg == "5 + 7 = 12", acts
 
+# "hey vaani" is stripped like "jarvis" (the planned custom wake word)
+acts = intent.parse_all("Hey Vaani, open chrome and search youtube for lofi")
+assert [a.name for a in acts] == ["open_app", "search_web"], acts
+check("vaani open calculator", "open_app", "calculator")
+
 # anything else unrecognized becomes a free-form question for the "ask" action
 acts = intent.parse_all("blah blah")
 assert len(acts) == 1 and acts[0].name == "ask" and acts[0].arg == "blah blah", acts
