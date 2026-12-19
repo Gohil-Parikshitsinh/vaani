@@ -55,12 +55,11 @@ layers are untested live (owner's PC only). Phase 2F done: `DictationApp`/`pytho
 2B-2E with the `DictationSession` pipeline (one controller thread owns the session and audio reads; hotkey
 press/release/cancel -> capture -> transcribe -> clean up -> inject, with per-stage timings printed and
 repeated audio errors stopping the app safely) -- fully unit-tested on Linux with fakes; the end-to-end app has
-not yet been run on Windows. Phase 2 done, live tests pending.
-Next: owner runs the Phase 2 live-test scripts and `python -m vaani dictate` itself (see docs/PHASE2.md for the
-exact checklist and what success looks like), then merge `phase2` into `dev`. Also still pending from Phase 1
--- `python -m vaani.dictation clip.wav --lang hi --realtime` (with and without `--no-llm`) on a real recorded
-clip, and `tests/live_postprocess.py` with Ollama running (median llm_ms + fallback count, tunes the 1.5s
-timeout default) if not already done. Update this status after each phase.
+been run on Windows by the owner: works end to end with --no-llm (2026-12-19), after fixing the Start-menu mask
+and a controller backlog that defeated streaming. Phase 2 done; merged into dev and main.
+Next: Phase 4 benchmark (real WER/latency; also decides the LLM model/timeout, since llama3.2:3b timed out
+12/12 at 1.5 s on the owner's CPU) and Phase 3 voice edit commands; see docs/PLAN.md. Remaining live checks:
+Hindi/Gujarati dictation quality, long text (paste path), admin windows. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

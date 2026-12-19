@@ -5,8 +5,9 @@ Wispr Flow, but running entirely on your machine. Built for English, Hindi and G
 
 No cloud speech API, no account, and no audio leaving your PC.
 
-> **Status: work in progress.** The voice-command engine works today. Dictation (the main goal), the desktop
-> app and the accuracy benchmark are being built. See [Status](#status) for exactly what is done and what is not.
+> **Status: work in progress.** Dictation (`python -m vaani dictate`) and the voice-command engine work on Windows.
+> The desktop app, voice editing commands and the accuracy benchmark are still being built. See [Status](#status)
+> for exactly what is done and what is not.
 
 ## Goal
 
@@ -22,9 +23,10 @@ you control the PC by voice.
 | Voice commands: open apps/sites, search, maths, chained commands, volume, lock, time | Done |
 | Spoken answers to questions (local LLM via Ollama) | Done |
 | Hindi and Gujarati command understanding | Done |
-| Dictation mode (global hotkey, streaming, type into the active app) | Done, Windows; live testing in progress |
-| LLM clean-up (fillers, self-correction, per-app tone) with safe fallback | Planned |
-| Custom dictionary that learns (SQLite) | Planned |
+| Dictation mode (global hotkey, streaming, type into the active app) | Done, Windows (command line) |
+| Rule-based clean-up (fillers, self-corrections, spoken punctuation, question marks) | Done |
+| LLM clean-up (per-app tone) with guardrails and rule-based fallback | Built; too slow on a laptop CPU so far, tuning in progress |
+| Custom dictionary that learns (SQLite) | Done |
 | Voice editing commands (rewrite, translate, summarize) | Planned |
 | FastAPI + WebSocket backend, Tauri/React desktop app | Planned |
 | Benchmark: word error rate and latency on Hindi, Gujarati, English, mixed | Planned (no results yet) |
@@ -79,8 +81,8 @@ python -m vaani dictate
 Hold the hotkey (`Ctrl+Win` by default), speak, release, and clean text is typed into whatever app has the
 keyboard focus (English, Hindi or Gujarati). Options: `--hotkey`, `--mode hold|toggle`, `--mic`, `--lang en|hi|gu`,
 `--no-llm` (rule-based clean-up only, no app-tone rewrite), `--model`, `--llm-model`, `--llm-timeout`, `--no-beeps`.
-Run `python -m vaani dictate --help` for the full list. Windows-only; live testing on real apps is still in
-progress (see `docs/PHASE2.md`).
+Run `python -m vaani dictate --help` for the full list. Windows-only. On a laptop CPU the LLM clean-up is
+currently too slow, so `--no-llm` is recommended for now; setting `--lang` avoids wrong language detection.
 
 ## Configuration
 
