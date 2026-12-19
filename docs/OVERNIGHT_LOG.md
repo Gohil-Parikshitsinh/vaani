@@ -244,5 +244,9 @@ distinct from the 3 defects above. Fixed: this test class is now also gated behi
 `VAANI_TEST_MIC`/`VAANI_TEST_WHISPER` pattern for real-hardware/real-input tests, with the
 reasoning in its own docstring. Also added `timeout-minutes` (15 Windows, 10 Linux) to both CI
 jobs as a second line of defense against any future hang.
-CI status: both canceled runs were on now-superseded commits; the fix commit's own CI run
-should be checked next (see the following commit for the result).
+CI status: GREEN on commit `265fb4d` (both jobs completed successfully) -- the hang is
+resolved. The two canceled runs were on now-superseded commits (`8a8a1d2`, `8d9ff63`); GitHub's
+API kept reporting them as `in_progress` for a while after the cancel request, which is
+expected for a genuinely stuck interactive-prompt hang (the runner has to notice and tear
+down), but they are harmless now (superseded, will eventually time out/clean up on GitHub's
+side) and need no further action.
