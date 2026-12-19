@@ -35,10 +35,11 @@ vaani/desktop/: interfaces.py (HotkeyListener, TextInjector, ForegroundAppProvid
   inject.py), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener), inject.py (utf16_units,
   plan_injection, build_key_events, chunk, WindowsInjector), window.py (exe_from_path, resolve_uwp,
   app_profile, WindowsForegroundApp), audio.py (FrameAssembler, StreamResampler, PrerollGate,
-  resolve_device, MicrophoneSource). Win32/ctypes.windll and sounddevice only touched inside functions.
+  resolve_device, MicrophoneSource), app.py (DictationApp, main -- `python -m vaani dictate`, joins 2B-2E with
+  the `DictationSession` pipeline). Win32/ctypes.windll and sounddevice only touched inside functions.
 tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inject.py, test_desktop_window.py,
-  test_desktop_audio.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py, live_audio.py
-  (owner-run live checks for the desktop layer)
+  test_desktop_audio.py, test_desktop_app.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py,
+  live_audio.py (owner-run live checks for the desktop layer)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 
 ## Status
@@ -50,13 +51,16 @@ file CLI joining all of it (`python -m vaani.dictation clip.wav`). Phase 2A-2E d
 desktop contracts/settings/fakes, global hotkey (chord state machine + Win32 keyboard hook), text injection
 (SendInput typing + clipboard paste), active-app detection (foreground window + elevation), microphone
 capture (frame assembler + resampler + pre-roll gate) -- all logic unit-tested on Linux; the Win32/hardware
-layers are untested live (owner's PC only).
-Next: Phase 2F (`python -m vaani dictate`, needs 1G, joins 2B-2E), then merge `phase2` into `dev`. Owner, once
-convenient: run the 2B-2E live-test scripts (see docs/PHASE2.md for exact commands and what success looks
-like) and report results; also still pending from Phase 1 -- `python -m vaani.dictation clip.wav --lang hi
---realtime` (with and without `--no-llm`) on a real recorded clip, and `tests/live_postprocess.py` with Ollama
-running (median llm_ms + fallback count, tunes the 1.5s timeout default) if not already done. Update this
-status after each phase.
+layers are untested live (owner's PC only). Phase 2F done: `DictationApp`/`python -m vaani dictate` joins
+2B-2E with the `DictationSession` pipeline (one controller thread owns the session and audio reads; hotkey
+press/release/cancel -> capture -> transcribe -> clean up -> inject, with per-stage timings printed and
+repeated audio errors stopping the app safely) -- fully unit-tested on Linux with fakes; the end-to-end app has
+not yet been run on Windows. Phase 2 done, live tests pending.
+Next: owner runs the Phase 2 live-test scripts and `python -m vaani dictate` itself (see docs/PHASE2.md for the
+exact checklist and what success looks like), then merge `phase2` into `dev`. Also still pending from Phase 1
+-- `python -m vaani.dictation clip.wav --lang hi --realtime` (with and without `--no-llm`) on a real recorded
+clip, and `tests/live_postprocess.py` with Ollama running (median llm_ms + fallback count, tunes the 1.5s
+timeout default) if not already done. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

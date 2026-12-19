@@ -138,16 +138,45 @@ the owner has tested. Package: `vaani/desktop/` (Windows integration, kept separ
   overflow count/pre-roll-included. Success: the saved file's first word is complete (not clipped); then
   `python -m vaani.dictation capture.wav --realtime` transcribes it end to end.
 
-## 2F `python -m vaani dictate` (M) , needs 1G
-`vaani/desktop/app.py`, entry point
-- Flow: hotkey press -> start beep (winsound, stdlib) -> 2E frames into 1G's DictationSession (segmenting and
-  transcribing while you talk) -> release -> stop beep -> final text -> 2C inject; 2D picks the tone profile at
-  press time. Prints per-stage latency for every dictation.
-- Runs the existing wake-word assistant only when asked (`python -m vaani` stays the assistant; `dictate` is new).
-- Online tests: the whole flow with all fakes (hotkey, audio, injector, app, transcriber, LLM).
-- Live test checklist for the owner: Notepad, Chrome (Gmail/Docs), WhatsApp Web or desktop, VS Code (verbatim),
-  Hindi and Gujarati dictation, a long paragraph (paste path), an admin window (must fail gracefully), clipboard
-  restored afterwards.
+## 2F `python -m vaani dictate` (M) , needs 1G -- done
+`vaani/desktop/app.py`, `vaani/__main__.py` (subcommand routing), `tests/test_desktop_app.py`
+- Flow: hotkey press -> foreground app -> `DictationSession.begin(app=...)` -> start beep (winsound, stdlib) ->
+  2E frames into the session (segmenting and transcribing while you talk) -> release -> drain any already-
+  captured frames -> stop beep -> `session.end()` -> final text -> 2C inject (2D's app info picks the tone
+  profile, already resolved at press time inside `DictationSession.begin`). Prints a one-line summary plus a
+  timing table (stt_wait/cleanup/inject/total ms), the cleanup path (llm/rules/verbatim) and any fallback
+  reason for every dictation.
+- Threading: the hotkey listener's own thread only enqueues `HotkeyEvent`s; one controller thread (the thread
+  that calls `DictationApp.run()`) owns the `DictationSession` and all `AudioSource` reads, exactly as the
+  session requires. Tests run `run()` on a background thread and fire hotkey events from the main thread to
+  exercise this for real, not just assume it.
+- Error handling: a new PRESS while already dictating is ignored (logged, no overlap); an `InjectError` or
+  unexpected error during one dictation is logged and the app keeps running; `AudioError` aborts just that
+  utterance (cancel, error beep); three such aborts in a row stop the app with a clear message so a dead/
+  disconnected microphone cannot spin forever. `CLIPBOARD_ONLY`/`FAILED` injection results get an error beep
+  and, for `CLIPBOARD_ONLY`, the message "Admin window: text copied, press Ctrl+V".
+- `python -m vaani` with no subcommand is unchanged (still `vaani.main.run()`); `python -m vaani dictate
+  [options]` is new; any other subcommand (including a bare `--help`) is a defined usage error, exit 2 -- there
+  is no separate top-level `--help` flag, only `python -m vaani dictate --help` (argparse, Windows-only imports
+  deferred past `--help`).
+- Online tests: 12, covering the full press/frames/release/inject cycle with the profile resolved from the
+  foreground app, tap/Esc cancel injecting nothing, a repeated press being ignored, the `CLIPBOARD_ONLY` admin
+  message, an `InjectError` in one dictation not stopping the app, three consecutive audio errors stopping it,
+  `stop()` closing hotkey/audio/session, frames only ever being fed from the controller thread, the `__main__`
+  routing (assistant / `dictate` / unknown subcommand), and a subprocess check that `python -m vaani dictate
+  --help` never imports faster_whisper/onnxruntime/sounddevice.
+- Deviations: none from the part file's design; `main()`'s "whether the LLM is available" line is printed by
+  `build_session()`'s own `log` callback (it already reports "LLM disabled: ..." when Ollama is unavailable or
+  disabled) rather than duplicated in `app.py`, to avoid re-deriving that decision from the outside.
+- Risk for the owner's live test: the controller loop's single-thread design and the audio-error/overlap
+  handling are only exercised against fakes; real timing (hook callback latency, `SendInput` delays, Whisper
+  warm start) could surface edge cases fakes cannot -- e.g. whether `audio.read()`'s real blocking behavior
+  keeps the loop responsive enough to a fast tap-release.
+- Live test checklist for the owner: run `python -m vaani dictate`, then: Notepad (English), Chrome text box or
+  Gmail (English; formal check in Outlook if installed), WhatsApp (casual, Hindi), VS Code (verbatim: no LLM
+  rewrite), a Gujarati sentence anywhere, a long paragraph (paste path; clipboard restored afterwards), a quick
+  tap (nothing happens), Esc while holding (cancelled), an admin Command Prompt (text copied, "Admin window..."
+  message shown, clipboard restored). Report the printed timing lines for 3 dictations.
 
 ## Done when
 All online tests pass on the branch; each live script works on the owner's PC; 2F works end to end after 1G;

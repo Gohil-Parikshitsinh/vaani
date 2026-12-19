@@ -22,7 +22,7 @@ you control the PC by voice.
 | Voice commands: open apps/sites, search, maths, chained commands, volume, lock, time | Done |
 | Spoken answers to questions (local LLM via Ollama) | Done |
 | Hindi and Gujarati command understanding | Done |
-| Dictation mode (global hotkey, streaming, type into the active app) | In progress |
+| Dictation mode (global hotkey, streaming, type into the active app) | Done, Windows; live testing in progress |
 | LLM clean-up (fillers, self-correction, per-app tone) with safe fallback | Planned |
 | Custom dictionary that learns (SQLite) | Planned |
 | Voice editing commands (rewrite, translate, summarize) | Planned |
@@ -69,6 +69,18 @@ The first run downloads the wake-word and Whisper models. Optional spoken answer
 [Ollama](https://ollama.com): `winget install Ollama.Ollama`, then `ollama pull llama3.2:3b`.
 
 If the wake word never fires, run `python diagnose.py` to see your microphone level and the live score.
+
+## Dictation
+
+```powershell
+python -m vaani dictate
+```
+
+Hold the hotkey (`Ctrl+Win` by default), speak, release, and clean text is typed into whatever app has the
+keyboard focus (English, Hindi or Gujarati). Options: `--hotkey`, `--mode hold|toggle`, `--mic`, `--lang en|hi|gu`,
+`--no-llm` (rule-based clean-up only, no app-tone rewrite), `--model`, `--llm-model`, `--llm-timeout`, `--no-beeps`.
+Run `python -m vaani dictate --help` for the full list. Windows-only; live testing on real apps is still in
+progress (see `docs/PHASE2.md`).
 
 ## Configuration
 
