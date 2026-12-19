@@ -70,3 +70,5 @@ After each phase: commit on `dev`, update CLAUDE.md status, list exactly what th
 
 ## Definition of done per phase
 Tests pass; no new unmeasured claims in the README; CLAUDE.md status updated; owner's live-test checklist written.
+
+Overnight build prompts (Phases 0, 3-7): docs/prompts/30-OVERNIGHT-MASTER.md and docs/prompts/P*.md.
