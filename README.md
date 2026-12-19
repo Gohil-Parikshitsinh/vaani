@@ -101,6 +101,17 @@ Options: `--command-hotkey` (override the chord), `--no-commands` (disable the c
 Nothing to configure for the five-fixed-instruction, no-hotkey check of the command pipeline itself:
 `python tests/live_commands.py`.
 
+## Benchmark
+
+Word error rate (WER), character error rate (CER), latency and real-time factor (RTF) across English, Hindi,
+Gujarati and code-mixed clips, per Whisper model size/quantization/streaming-vs-batch/LLM-on-or-off config. See
+[docs/BENCHMARK.md](docs/BENCHMARK.md) for exactly how to record clips, run the harness, and read the table below.
+The table only ever shows numbers actually measured on the owner's own machine.
+
+<!-- BENCHMARK:START -->
+Not measured yet. See docs/BENCHMARK.md to run the benchmark.
+<!-- BENCHMARK:END -->
+
 ## Configuration
 
 Environment variables (PowerShell: `$env:NAME="value"`).

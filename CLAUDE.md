@@ -50,6 +50,18 @@ tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inje
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 .github/workflows/ci.yml (Windows + Linux CI)   requirements-dev.txt (test-only deps)   docs/CI.md,
 docs/OVERNIGHT_LOG.md, docs/DECISIONS.md (overnight autonomous run: progress log and judgment calls)
+benchmark/: __init__.py (load_sentences), sentences.jsonl (100 EN/HI/GU/mixed reference sentences),
+  record.py (python -m benchmark.record, owner-run guided recorder), metrics.py (normalize_for_scoring,
+  wer, cer, aggregate, latency_stats, real_time_factor -- pure, stdlib-only), run.py (python -m
+  benchmark.run, feeds recorded clips through the real pipeline per a configs/*.json config, writes
+  results CSV+JSON), configs/ (6 shipped configs: tiny/base/small int8 streaming, small float32 batch,
+  small int8 batch, small int8 + LLM), llm_bench.py (python -m benchmark.llm_bench, owner-run LLM
+  clean-up latency/fallback comparison across Ollama models), report.py (python -m benchmark.report,
+  builds a markdown WER/CER/latency/RTF table from results JSON files, `--update-readme` writes it into
+  README.md's Benchmark section). docs/BENCHMARK.md (how to record/run/read results).
+tests/: ... test_benchmark_sentences.py, test_benchmark_record.py, test_benchmark_metrics.py,
+  test_benchmark_run.py, test_benchmark_report.py (all fakes/generated-WAV based, no real model/
+  network/microphone)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
@@ -71,12 +83,20 @@ copies the selection then records the instruction into the same `DictationSessio
 the instruction capture itself never calls the LLM), RELEASE interprets/transforms/pastes the result over the
 selection (or leaves it untouched and beeps on failure). `--command-hotkey`/`--no-commands` CLI options;
 commands are disabled with a printed reason (dictation keeps working) if Ollama is not reachable at startup.
-All logic unit-tested on Linux with fakes; not yet run live on Windows. Next: P4 benchmark, P5 backend, P6
-desktop app, P7 polish, in that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining
-live checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text (paste path), admin windows;
-Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full hotkey-driven command flow
-(select text, hold the command hotkey, speak an instruction) in a real app. Update this status after each
-phase.
+All logic unit-tested on Linux with fakes; not yet run live on Windows. Phase 4 (benchmark harness, 4A-4E)
+done: 100-sentence EN/HI/GU/mixed reference set, `python -m benchmark.record` (guided recorder),
+`benchmark/metrics.py` (own WER/CER + latency/RTF, no jiwer), `python -m benchmark.run` (6 shipped configs:
+model size, quantization, streaming-vs-batch, LLM on/off) + `python -m benchmark.llm_bench` (LLM model
+comparison), and `python -m benchmark.report` (markdown table from results JSON, `--update-readme` writes
+it into README.md's Benchmark section). All of it is tested with fakes/generated WAVs on Linux; NO real
+WER/CER/latency number exists anywhere yet -- `faster_whisper` isn't even installed in this sandbox, so the
+whole pipeline has never actually run end to end. README.md and this status line report nothing measured,
+per the "never add unmeasured numbers" rule. Next: P5 backend, P6 desktop app, P7 polish, in that order --
+see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining live checks (not urgent): Phase 2's
+Hindi/Gujarati dictation quality, long text (paste path), admin windows; Phase 3's `tests/live_selection.py`,
+`tests/live_commands.py`, and the full hotkey-driven command flow (select text, hold the command hotkey,
+speak an instruction) in a real app; Phase 4's full record -> run -> report cycle on the owner's own machine
+(see docs/BENCHMARK.md). Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

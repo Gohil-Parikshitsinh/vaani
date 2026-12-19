@@ -7,7 +7,7 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
 ## Phases
 - [x] P0 CI on Windows
 - [x] P3 Voice edit commands (3A, 3B, 3C, 3D all done)
-- [ ] P4 Benchmark harness
+- [x] P4 Benchmark harness (4A, 4B, 4C, 4D, 4E all done)
 - [ ] P5 Local backend service
 - [ ] P6 Desktop app (Tauri + React)
 - [ ] P7 Polish, packaging and hand-off
@@ -479,3 +479,58 @@ side) and need no further action.
   the owner may want to add it) only exists once the owner actually records clips and
   runs this harness.
 - Push: see the "P4D: benchmark runner and LLM bench" commit itself for the push result.
+
+## P4E: benchmark report and docs (Phase 4 complete)
+- [x] `benchmark/report.py`, `docs/BENCHMARK.md`, `README.md` (new "Benchmark" section only),
+  `tests/test_benchmark_report.py`, `.gitignore` (`benchmark/results/` line added, per the
+  files-only list's instruction -- 4D had flagged this as still missing): done, +22 tests
+  (816 total unittest tests passing, 10 skipped -- same 10 as baseline, no new skips),
+  `python tests/test_intent.py` OK.
+- `python -m benchmark.report benchmark/results/*.json [--update-readme]`: loads one or
+  more `benchmark.run`-produced results JSON files (`expand_paths()` accepts both an
+  already shell-expanded file list and a literal glob string, e.g. when the shell didn't
+  expand it because nothing matched yet), builds one markdown table per config (one row
+  per language group: English/Hindi/Gujarati/Mixed/Overall, in that fixed order) with WER,
+  CER, latency p50/p95 (`total_ms`, the full release-to-text latency) and RTF -- every
+  number is read straight out of the JSON's `summary` section (`benchmark/metrics.py`'s
+  own `wer_final`/`cer_final`/`total_ms`/`rtf` fields); `report.py` recomputes nothing.
+  `--update-readme` replaces only the text between `<!-- BENCHMARK:START -->`/
+  `<!-- BENCHMARK:END -->` in README.md, verified byte-for-byte on a scratch copy before
+  trusting it against the real file (see below), and is a no-op (prints a note to stderr,
+  leaves the file untouched) when there are no results yet -- it never writes an empty
+  table over the placeholder.
+- README.md's new "Benchmark" section (placed between "Commands" and "Configuration",
+  matching the existing section order) contains only the markers and the literal text
+  "Not measured yet. See docs/BENCHMARK.md to run the benchmark." -- no other line in
+  README.md was touched (confirmed via `git diff` before committing: only an insertion,
+  no deletions, nothing in the Status table or elsewhere changed).
+- `docs/BENCHMARK.md`: a three-step owner manual (record ~40 min estimate, not measured;
+  run each config; read results with `report.py`, including exactly what each of the
+  table's 7 columns means and why WER/CER are a corpus sum-of-errors, not a mean of
+  per-clip rates, cross-referencing docs/DECISIONS.md's P4C entries instead of
+  re-explaining the math). Also documents the new `benchmark/results/` gitignore line
+  (results are per-run/per-machine artifacts; the README update is what gets committed).
+- Verified real-smoke-tested the README update logic on a throwaway copy of the real
+  README.md with a tiny hand-made results JSON first (`diff` showed only the marked span
+  changed), then ran `--update-readme` with `benchmark/results/*.json` (a directory that
+  does not exist in this sandbox -- no real run has ever happened) against the actual
+  `README.md`: as expected, it printed "no results yet; README.md's placeholder text was
+  left untouched" and made no change -- confirmed via `diff` against the pre-edit file.
+  `python -m benchmark.report --help` confirmed heavy-import-free via a real subprocess,
+  the same `SubprocessHelpTests` pattern `tests/test_benchmark_run.py` already uses.
+- No WER/CER/latency/RTF number anywhere in this commit is invented or measured -- README
+  and CLAUDE.md both say explicitly that nothing has been measured yet; `report.py` is
+  real, tested code that has only ever been run against hand-constructed fixture JSON,
+  never a real `benchmark.run` output (that still needs `faster_whisper`, not installed in
+  this sandbox, and the owner's own recorded clips).
+- Risks/open questions for the owner: `report.py`'s "Latency p50/p95" column reports
+  `total_ms` (full release-to-text latency), not `stt_wait_ms` (STT-only latency, also in
+  every results JSON but not currently surfaced in the table) -- a deliberate choice
+  documented in `docs/BENCHMARK.md`, easy to add as extra columns later if the owner wants
+  both; the config header line shows `whisper_model`/`compute_type`/`beam_size`/streaming-
+  or-batch/llm-on-or-off/`language_mode` but not `llm_model` even when LLM is on (minor,
+  visible in the underlying JSON either way). Phase 4 (4A-4E) is now fully done -- the
+  actual numbers only exist once the owner records clips and runs the harness end to end
+  for the first time (see docs/BENCHMARK.md).
+- Push: see the "P4E: benchmark report and docs (Phase 4 complete)" commit itself for the
+  push result.

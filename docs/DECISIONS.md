@@ -479,3 +479,37 @@ Why safest/simplest to change later: `benchmark/configs/*.json` is a plain direc
 independent JSON files; adding a 7th (or an 8th) config later is purely additive and
 needs no code change in `benchmark/run.py` itself, only an update to the one test's
 expected name set above.
+
+## 2026-12-19 -- P4E: report.py's "Latency" column is `total_ms`, not `stt_wait_ms`
+`benchmark.run`'s results JSON carries both `stt_wait_ms` (speech-to-text only) and
+`total_ms` (full release-to-final-text latency, including cleanup/LLM) per clip and per
+language-group summary; the part file just says "latency p50/p95" without naming which.
+Decision: `benchmark/report.py`'s table shows `total_ms`'s p50/p95 -- the number that
+actually matches what the owner experiences (time from releasing the hotkey to text
+appearing), which is also the more decision-relevant one for choosing a default config
+(e.g. whether LLM clean-up is worth its added latency, a question `stt_wait_ms` alone
+cannot answer since it excludes the LLM entirely).
+Alternatives considered: `stt_wait_ms` alone (rejected -- hides the LLM's contribution to
+real end-to-end latency, the exact number `small_int8_llm` vs `small_int8_stream` is
+compared for); both columns at once (rejected -- the table already has 7 columns per the
+part file's own enumeration "WER, CER, latency p50/p95, RTF", and a `report.py` reader
+can always open the full JSON for `stt_wait_ms` if they want the STT-only breakdown).
+Why safest/simplest to change later: one field-name string (`"total_ms"`) in
+`format_config_table()`; swapping to `stt_wait_ms`, or adding it as two more columns, is a
+small, local change with no effect on `benchmark.run`/`benchmark.metrics` or any other
+test.
+
+## 2026-12-19 -- P4E: a literal missing file is an error; an unmatched glob is not
+`report.py`'s `expand_paths()` must "support both" shell-expanded file lists and a literal
+glob string passed through unexpanded (the part file's own wording), but these need
+different handling for the "this file isn't there" case: a glob pattern that currently
+matches nothing is the normal, expected "no results recorded yet" state (the whole point
+of `--update-readme`'s placeholder-preserving behavior), while a plain, non-glob filename
+that does not exist is almost certainly a typo the owner should be told about immediately,
+not silently ignored into an empty report. Decision: `expand_paths()` treats an argument
+containing `*`/`?`/`[` with zero `glob.glob()` matches as "nothing to report" (no error),
+but a non-glob argument that does not exist as a real `ValueError` naming the missing
+path.
+Why safest/simplest to change later: the distinction is one `any(ch in arg for ch in
+_GLOB_CHARS)` check in a single function; a future stricter or looser rule (e.g. always
+erroring on zero matches) only touches `expand_paths()`.
