@@ -9,8 +9,9 @@ Usage:
     python tests/live_transcribe.py path\\to\\file.wav [--lang hi] [--model small]
 
 `--help` must work without importing faster_whisper/onnxruntime/numpy-heavy code, so
-every import beyond argparse/sys/time/wave/pathlib happens inside _run(), after the
-arguments have already been parsed.
+every import beyond argparse/sys/time/pathlib happens inside _run(), after the
+arguments have already been parsed. WAV reading/resampling lives in
+`vaani.dictation.audio_io.read_wav` (shared with the file CLI), not duplicated here.
 """
 from __future__ import annotations
 
@@ -18,7 +19,6 @@ import argparse
 import os
 import sys
 import time
-import wave
 from pathlib import Path
 
 # So `python tests/live_transcribe.py ...` finds the `vaani` package when run directly
@@ -51,34 +51,6 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_wav(path: Path, np):
-    with wave.open(str(path), "rb") as wf:
-        channels = wf.getnchannels()
-        sampwidth = wf.getsampwidth()
-        rate = wf.getframerate()
-        n_frames = wf.getnframes()
-        raw = wf.readframes(n_frames)
-    if sampwidth != 2:
-        raise ValueError(
-            f"{path}: only 16-bit PCM WAV is supported, got {sampwidth * 8}-bit samples"
-        )
-    audio = np.frombuffer(raw, dtype=np.int16)
-    if channels > 1:
-        audio = audio.reshape(-1, channels).mean(axis=1).astype(np.int16)
-    return audio, rate
-
-
-def _resample_linear(audio, orig_rate: int, target_rate: int, np):
-    if orig_rate == target_rate or len(audio) == 0:
-        return audio.astype(np.int16)
-    duration_s = len(audio) / orig_rate
-    n_target = max(1, int(round(duration_s * target_rate)))
-    x_orig = np.linspace(0.0, duration_s, num=len(audio), endpoint=False)
-    x_target = np.linspace(0.0, duration_s, num=n_target, endpoint=False)
-    resampled = np.interp(x_target, x_orig, audio.astype(np.float64))
-    return np.clip(resampled, -32768, 32767).astype(np.int16)
-
-
 def _build_vad():
     from vaani.dictation.vad import EnergyVAD, SileroVAD
 
@@ -90,8 +62,7 @@ def _build_vad():
 
 
 def _run(args: argparse.Namespace) -> int:
-    import numpy as np
-
+    from vaani.dictation.audio_io import read_wav
     from vaani.dictation.config import DictationConfig
     from vaani.dictation.segmenter import Segmenter
     from vaani.dictation.streaming import StreamingTranscriber
@@ -103,10 +74,11 @@ def _run(args: argparse.Namespace) -> int:
         print(f"error: no such file: {wav_path}", file=sys.stderr)
         return 1
 
-    audio, rate = _read_wav(wav_path, np)
-    if rate != SAMPLE_RATE:
-        print(f"resampling {rate} Hz -> {SAMPLE_RATE} Hz (simple linear interpolation)")
-        audio = _resample_linear(audio, rate, SAMPLE_RATE, np)
+    try:
+        audio = read_wav(wav_path)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     duration_s = len(audio) / SAMPLE_RATE
     print(f"loaded {wav_path} ({duration_s:.2f}s at {SAMPLE_RATE} Hz)")
 

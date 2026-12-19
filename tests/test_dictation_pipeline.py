@@ -1,0 +1,442 @@
+"""Tests for vaani.dictation.pipeline.DictationSession (Phase 1G).
+
+Uses FakeVAD (per-frame probability scripts), FakeTranscriber, FakeLLM, an in-memory
+Dictionary (wrapped by a thin call-counting spy) and FakeClock -- no real audio, models
+or network. `_frames()` below feeds plain zero frames: FakeVAD ignores frame content
+(it just returns the next scripted probability) and FakeTranscriber ignores audio
+content too (it returns the next scripted text), so the *content* of a frame never
+matters here, only how many are fed and what the VAD script says about them.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+
+import numpy as np
+
+from tests.fakes import FakeClock, FakeLLM, FakeTranscriber, FakeVAD
+
+from vaani.dictation.config import DictationConfig
+from vaani.dictation.dictionary import Dictionary
+from vaani.dictation.interfaces import DictationError, LLMError, LLMTimeout
+from vaani.dictation.pipeline import DictationSession
+from vaani.dictation.postprocess import PostProcessor
+from vaani.dictation.profiles import PROFILES
+from vaani.dictation.types import (
+    CleanupPath,
+    ErrorEvent,
+    FinalEvent,
+    FRAME_SAMPLES,
+    PartialEvent,
+    SpeakingEvent,
+)
+
+
+def _frames(n: int):
+    frame = np.zeros(FRAME_SAMPLES, dtype=np.int16)
+    for _ in range(n):
+        yield frame
+
+
+def _speech_script(lead_silence: int = 3, speech: int = 10, trail_silence: int = 20) -> list[float]:
+    """A FakeVAD probability script producing exactly one closed segment during feed()
+    (16 consecutive low-probability frames, the default min_silence_ms, close it before
+    the test ever calls end())."""
+    return [0.1] * lead_silence + [0.9] * speech + [0.05] * trail_silence
+
+
+def _good(text: str) -> str:
+    return json.dumps({"text": text})
+
+
+class SpyDictionary(Dictionary):
+    """A real (in-memory) Dictionary that also records how many times record_use()/
+    learn() were called and with what, so tests can check "called exactly once"."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.record_use_calls: list[list[str]] = []
+        self.learn_calls: list[tuple[str, str | None]] = []
+
+    def record_use(self, terms) -> None:
+        terms = list(terms)
+        self.record_use_calls.append(terms)
+        return super().record_use(terms)
+
+    def learn(self, final_text: str, language: str | None = None):
+        self.learn_calls.append((final_text, language))
+        return super().learn(final_text, language)
+
+
+def _make_session(
+    *,
+    transcriber_script=("hello world",),
+    llm_responses=None,
+    use_llm=True,
+    dictionary=None,
+    on_event=None,
+    config=None,
+    clock=None,
+    vad_script=None,
+):
+    config = config or DictationConfig()
+    vad = FakeVAD(vad_script if vad_script is not None else _speech_script())
+    transcriber = FakeTranscriber(list(transcriber_script))
+    llm = FakeLLM(list(llm_responses)) if (use_llm and llm_responses is not None) else None
+    dictionary = dictionary if dictionary is not None else SpyDictionary(":memory:")
+    postprocessor = PostProcessor(llm, config=config, dictionary=dictionary, clock=clock or FakeClock())
+    session = DictationSession(
+        vad=vad,
+        transcriber=transcriber,
+        postprocessor=postprocessor,
+        config=config,
+        dictionary=dictionary,
+        on_event=on_event,
+        clock=clock or FakeClock(step=0.001),
+    )
+    return session, vad, transcriber, llm, dictionary
+
+
+class FullUtteranceTests(unittest.TestCase):
+    def test_event_order_and_result_fields(self) -> None:
+        events: list[object] = []
+        session, *_ = _make_session(
+            transcriber_script=["hello world"], llm_responses=[_good("Hello world.")],
+            on_event=events.append,
+        )
+        try:
+            session.begin(language="en")
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(events[0], SpeakingEvent(True))
+        self.assertIsInstance(events[-1], FinalEvent)
+        self.assertEqual(events[-1].result, result)
+
+        speaking_events = [e for e in events if isinstance(e, SpeakingEvent)]
+        self.assertEqual(speaking_events, [SpeakingEvent(True), SpeakingEvent(False)])
+
+        partials = [e for e in events if isinstance(e, PartialEvent)]
+        self.assertEqual(len(partials), 1)
+        self.assertEqual(partials[0].text, "hello world")
+        # The partial for the utterance's only segment is necessarily available before
+        # end() returns (finish() blocks for it) -- it must appear before FinalEvent.
+        self.assertLess(events.index(partials[0]), events.index(events[-1]))
+
+        self.assertEqual(result.raw_text, "hello world")
+        self.assertEqual(result.final_text, "Hello world.")
+        self.assertEqual(result.language, "en")
+        self.assertEqual(result.path, CleanupPath.LLM)
+        self.assertEqual(result.segments, 1)
+        self.assertIsNone(result.fallback_reason)
+        for key in ("speech_end", "stt_done", "cleanup_done", "total_ms", "stt_wait_ms", "total_stt_ms", "llm_ms"):
+            self.assertIn(key, result.timings_ms)
+
+    def test_reuses_same_streaming_transcriber_across_utterances(self) -> None:
+        session, *_ = _make_session(
+            transcriber_script=["first", "second"],
+            llm_responses=[_good("First."), _good("Second.")],
+        )
+        try:
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            r1 = session.end()
+
+            streaming_before = session._streaming
+            thread_before = streaming_before._thread
+
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            r2 = session.end()
+
+            self.assertIs(session._streaming, streaming_before)
+            self.assertIs(session._streaming._thread, thread_before)
+            self.assertEqual(r1.final_text, "First.")
+            self.assertEqual(r2.final_text, "Second.")
+        finally:
+            session.close()
+
+
+class ProfileTests(unittest.TestCase):
+    def test_profile_from_app(self) -> None:
+        session, _vad, _transcriber, llm, _dict = _make_session(
+            transcriber_script=["print hello"], llm_responses=["should never be used"],
+        )
+        try:
+            session.begin(app="code.exe")
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.path, CleanupPath.VERBATIM)
+        self.assertEqual(llm.calls, [])
+
+    def test_explicit_profile_wins_over_app(self) -> None:
+        session, *_rest, llm, _dict = _make_session(
+            transcriber_script=["hi there"], llm_responses=[_good("Hi there!")],
+        )
+        try:
+            session.begin(profile="casual", app="code.exe")
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.path, CleanupPath.LLM)
+        self.assertEqual(len(llm.calls), 1)
+
+
+class FallbackPathTests(unittest.TestCase):
+    def test_llm_fallback_reason_surfaces(self) -> None:
+        session, *_rest = _make_session(
+            transcriber_script=["hello there"], llm_responses=[LLMTimeout("slow")],
+        )
+        try:
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.path, CleanupPath.RULES)
+        self.assertEqual(result.fallback_reason, "timeout")
+
+    def test_no_llm_gives_rules_path(self) -> None:
+        config = DictationConfig()
+        vad = FakeVAD(_speech_script())
+        transcriber = FakeTranscriber(["hello there"])
+        dictionary = SpyDictionary(":memory:")
+        postprocessor = PostProcessor(None, config=config, dictionary=dictionary)
+        session = DictationSession(
+            vad=vad, transcriber=transcriber, postprocessor=postprocessor,
+            config=config, dictionary=dictionary, clock=FakeClock(step=0.001),
+        )
+        try:
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.path, CleanupPath.RULES)
+        self.assertIsNone(result.fallback_reason)
+
+
+class DictionaryIntegrationTests(unittest.TestCase):
+    def test_replacements_and_record_use_and_learn_once_per_utterance(self) -> None:
+        dictionary = SpyDictionary(":memory:")
+        dictionary.add("Parikshit", language="en")
+        session, *_rest = _make_session(
+            transcriber_script=["call parikshit now"],
+            llm_responses=None,
+            use_llm=False,
+            dictionary=dictionary,
+        )
+        try:
+            session.begin(language="en")
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertIn("Parikshit", result.final_text)
+        self.assertEqual(len(dictionary.record_use_calls), 1)
+        self.assertEqual(len(dictionary.learn_calls), 1)
+        self.assertEqual(dictionary.learn_calls[0][0], result.final_text)
+
+    def test_no_learning_on_cancel(self) -> None:
+        dictionary = SpyDictionary(":memory:")
+        session, *_rest = _make_session(
+            transcriber_script=["irrelevant"], use_llm=False, dictionary=dictionary,
+        )
+        try:
+            session.begin()
+            for frame in _frames(13):  # speech started, not yet closed
+                session.feed(frame)
+            session.cancel()
+        finally:
+            session.close()
+
+        self.assertEqual(dictionary.record_use_calls, [])
+        self.assertEqual(dictionary.learn_calls, [])
+
+    def test_no_learning_on_empty_text(self) -> None:
+        dictionary = SpyDictionary(":memory:")
+        session, *_rest = _make_session(
+            use_llm=False, dictionary=dictionary, vad_script=[0.1] * 10,
+        )
+        try:
+            session.begin()
+            for frame in _frames(10):  # all below vad_on: no segment ever opens
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.final_text, "")
+        self.assertEqual(dictionary.record_use_calls, [])
+        self.assertEqual(dictionary.learn_calls, [])
+
+
+class CancelTests(unittest.TestCase):
+    def test_cancel_mid_utterance_discards_and_session_is_reusable(self) -> None:
+        events: list[object] = []
+        session, *_rest = _make_session(
+            transcriber_script=["one", "two"], llm_responses=[_good("One."), _good("Two.")],
+            on_event=events.append,
+        )
+        try:
+            session.begin()
+            for frame in _frames(13):
+                session.feed(frame)
+            self.assertTrue(session.active)
+            session.cancel()
+            self.assertFalse(session.active)
+            self.assertFalse(any(isinstance(e, FinalEvent) for e in events))
+
+            # session is reusable: a fresh utterance works normally afterwards.
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+            self.assertEqual(result.final_text, "One.")
+        finally:
+            session.close()
+
+    def test_cancel_when_idle_is_a_no_op(self) -> None:
+        session, *_rest = _make_session(use_llm=False)
+        try:
+            session.cancel()  # must not raise
+            self.assertFalse(session.active)
+        finally:
+            session.close()
+
+
+class StateErrorTests(unittest.TestCase):
+    def test_begin_twice_raises(self) -> None:
+        session, *_rest = _make_session(use_llm=False)
+        try:
+            session.begin()
+            with self.assertRaises(DictationError):
+                session.begin()
+        finally:
+            session.cancel()
+            session.close()
+
+    def test_feed_before_begin_raises(self) -> None:
+        session, *_rest = _make_session(use_llm=False)
+        try:
+            with self.assertRaises(DictationError):
+                session.feed(next(_frames(1)))
+        finally:
+            session.close()
+
+    def test_end_before_begin_raises(self) -> None:
+        session, *_rest = _make_session(use_llm=False)
+        try:
+            with self.assertRaises(DictationError):
+                session.end()
+        finally:
+            session.close()
+
+    def test_close_is_idempotent(self) -> None:
+        session, *_rest = _make_session(use_llm=False)
+        session.close()
+        session.close()  # must not raise
+
+
+class OnEventSafetyTests(unittest.TestCase):
+    def test_raising_on_event_does_not_break_session(self) -> None:
+        def bad_on_event(_event):
+            raise RuntimeError("callback exploded")
+
+        session, *_rest = _make_session(
+            transcriber_script=["hello there"], llm_responses=[_good("Hello there.")],
+            on_event=bad_on_event,
+        )
+        try:
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()  # must not raise despite on_event always raising
+        finally:
+            session.close()
+
+        self.assertEqual(result.final_text, "Hello there.")
+
+
+class ErrorPathTests(unittest.TestCase):
+    def test_unexpected_postprocess_exception_yields_error_event_and_empty_result(self) -> None:
+        class BrokenPostProcessor:
+            def process(self, *args, **kwargs):
+                raise RuntimeError("postprocess exploded")
+
+        events: list[object] = []
+        config = DictationConfig()
+        vad = FakeVAD(_speech_script())
+        transcriber = FakeTranscriber(["hello there"])
+        session = DictationSession(
+            vad=vad, transcriber=transcriber, postprocessor=BrokenPostProcessor(),
+            config=config, on_event=events.append, clock=FakeClock(step=0.001),
+        )
+        try:
+            session.begin()
+            for frame in _frames(33):
+                session.feed(frame)
+            result = session.end()
+
+            self.assertEqual(result.final_text, "")
+            self.assertEqual(result.path, CleanupPath.NONE)
+            self.assertEqual(result.fallback_reason, "error: RuntimeError")
+            self.assertFalse(session.active)
+            error_events = [e for e in events if isinstance(e, ErrorEvent)]
+            self.assertEqual(len(error_events), 1)
+            self.assertEqual(error_events[0].code, "pipeline_error")
+            final_events = [e for e in events if isinstance(e, FinalEvent)]
+            self.assertEqual(len(final_events), 1)
+            self.assertEqual(final_events[0].result, result)
+
+            # session is reusable after an error.
+            session.begin()
+            for frame in _frames(1):
+                session.feed(frame)
+            session.cancel()
+        finally:
+            session.close()
+
+
+class SilenceOnlyTests(unittest.TestCase):
+    def test_silence_only_utterance(self) -> None:
+        dictionary = SpyDictionary(":memory:")
+        session, *_rest = _make_session(
+            use_llm=False, dictionary=dictionary, vad_script=[0.1] * 10,
+        )
+        try:
+            session.begin()
+            for frame in _frames(10):  # never reaches vad_on
+                session.feed(frame)
+            result = session.end()
+        finally:
+            session.close()
+
+        self.assertEqual(result.final_text, "")
+        self.assertEqual(result.path, CleanupPath.NONE)
+        self.assertEqual(result.segments, 0)
+        self.assertEqual(dictionary.record_use_calls, [])
+        self.assertEqual(dictionary.learn_calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

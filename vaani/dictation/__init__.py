@@ -8,6 +8,7 @@ caller actually instantiates one of them.
 """
 from __future__ import annotations
 
+from vaani.dictation.audio_io import read_wav
 from vaani.dictation.cleaner import clean, detect_script
 from vaani.dictation.config import DictationConfig, ms_to_frames
 from vaani.dictation.dictionary import Dictionary
@@ -21,6 +22,7 @@ from vaani.dictation.interfaces import (
 )
 from vaani.dictation.ollama_client import OllamaLLM
 from vaani.dictation.phonetic import phonetic_key
+from vaani.dictation.pipeline import DictationSession, build_session
 from vaani.dictation.postprocess import CleanupOutcome, PostProcessor
 from vaani.dictation.profiles import PROFILES, Profile, profile_for_app
 from vaani.dictation.segmenter import Segmenter
@@ -92,4 +94,7 @@ __all__ = [
     "PROFILES",
     "Profile",
     "profile_for_app",
+    "DictationSession",
+    "build_session",
+    "read_wav",
 ]
