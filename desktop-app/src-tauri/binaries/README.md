@@ -26,3 +26,15 @@ by Tauri's own bundler/sidecar-spawn machinery. The dev path (`npm run tauri dev
 builds) does NOT use this directory at all -- `sidecar.rs`'s `resolve_command()` only resolves
 `packaged_sidecar_path()` in a release build; dev mode always spawns `python -m vaani serve`
 directly.
+
+**Never run a real (non-Windows) PyInstaller build of the backend and then commit the
+result here.** The committed `vaani-backend-x86_64-unknown-linux-gnu` is tracked in git
+at that exact path so `cargo check` has something to find on this sandbox's own target
+triple -- a real local build would silently overwrite that tiny stub with a genuine,
+tens-of-MB native binary (ctranslate2/onnxruntime's own shared libraries included), and
+since the path is already tracked, `git add -A`/a routine commit would stage all of it
+with no warning (found by independent review; `.gitignore`'s own patterns cannot protect
+an already-tracked path, only a path that gets re-added after being untracked). If you
+need to iterate on packaging locally with a real Linux-mode build, build into a
+scratch/temp directory outside this repository, never into `binaries/` directly, and run
+`git status` before committing anything in this folder.

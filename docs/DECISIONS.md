@@ -1278,3 +1278,36 @@ flagged, easy-to-revisit unknown (the resources-directory placement) rather than
 silent assumption; the Linux placeholder is scoped to exactly the one platform that
 needs it to keep local `cargo check` working, with no effect on what the real Windows
 build actually ships.
+
+## 2026-12-19 -- P7-review: gitignore gap fixed; privacy/probe/settings scope named, not changed
+Independent review of 7A/7B/7C found one cheap, worth-fixing gap and four scope/
+robustness notes worth recording honestly rather than silently leaving undocumented or
+over-engineering a fix for a theoretical risk. Full detail in `docs/OVERNIGHT_LOG.md`'s
+"Independent review of 7A/7B/7C" entry.
+- **Fixed**: `desktop-app/.gitignore` only protected the Windows sidecar filename
+  pattern, leaving the committed Linux placeholder's own path unprotected against a real
+  local build silently landing there and then being committed. Added matching ignore
+  patterns plus a loud warning in `binaries/README.md`. Alternative considered: delete
+  the Linux placeholder entirely and find another way to satisfy `cargo check` in this
+  sandbox -- rejected, since the placeholder is the whole reason local `cargo check`
+  works without a prior PyInstaller run; the real risk was the missing ignore rule, not
+  the placeholder's existence.
+- **Not fixed, deliberately**: 7B's privacy gates are call-site-discipline, not
+  framework-enforced (any unaudited `logger.exception()` elsewhere in the codebase
+  bypasses both gates, since the handler is attached to the root logger). No
+  currently-exploitable leak was found. Decision: name this honestly in the log rather
+  than add a speculative `logging.Filter`/redaction layer for a gap that is currently
+  theoretical -- a redaction filter is itself new code that could have its own bugs
+  (e.g. redacting something it shouldn't, or missing a format it should catch), and
+  "add defensive code for a risk with no concrete trigger yet" cuts against this
+  project's own anti-speculative-abstraction discipline. Revisit if a real path is ever
+  found.
+- **Not fixed, deliberately**: the LLM speed probe's representativeness limits and the
+  settings-API gap for `llm_fewshot`/`llm_min_words` are both intentional scope (7A never
+  claimed otherwise) -- the fix here is honest wording in 7E's docs, not new code.
+- **Not fixed**: `tests/test_logging_setup.py`'s module-global reset gap -- no live bug,
+  left for whoever next writes a test that reads the real `transcripts_enabled()` directly.
+Why safest/simplest to change later: the one real fix (gitignore) is narrow and additive;
+every "not fixed" item is a named, written-down risk rather than a silent one, which is
+cheaper and safer than guessing at speculative code to close a gap nothing has actually
+hit yet.

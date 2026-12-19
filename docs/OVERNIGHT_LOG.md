@@ -1597,3 +1597,67 @@ have the same latent bug -- no test there calls the real `app.main()` in-process
 real temp-dir-backed `VAANI_HOME` (`MainRoutingTests` mocks `app.main` itself;
 `SubprocessCliTests` uses real subprocesses, whose own process exit closes every handle
 naturally). Full suite re-confirmed: 1042 tests pass.
+
+## Independent review of 7A/7B/7C, and one fix
+A fresh reviewer read the full 7A-7C diff plus the surrounding modules each part calls
+into. Verdict: no must-fix active defect found (the two previously-fixed issues --
+`_safe_emit`'s `%r` privacy leak, `MainWiringTests`'s Windows file lock -- were both
+independently confirmed complete and correct), but five findings worth recording:
+1. **Fixed**: `desktop-app/.gitignore`'s packaging rules only covered the Windows
+   (`.exe`) sidecar filename pattern, not the committed Linux placeholder's own path
+   (`vaani-backend-x86_64-unknown-linux-gnu`) -- since that exact path is already
+   tracked in git, a real local (non-Windows) PyInstaller build followed by a routine
+   `git add -A` would silently stage a genuine, tens-of-MB native binary there with no
+   warning (gitignore cannot protect an already-tracked path, only guard against it
+   being re-added after ever being untracked). Added matching ignore patterns for the
+   Linux/macOS triple-suffixed names as a second layer, and a loud, explicit warning in
+   `desktop-app/src-tauri/binaries/README.md` telling any future contributor never to
+   build directly into `binaries/` and to always build into a scratch directory outside
+   the repo instead.
+2. **Not fixed, named honestly instead**: 7B's two privacy gates (`--debug` level,
+   `--log-text` flag) are enforced by call-site discipline, not by the logging framework
+   itself -- `setup_logging()` attaches its handler to the process-global ROOT logger, so
+   any OTHER, unaudited `logger.exception()`/`logger.error()` anywhere in the codebase
+   (several pre-existing ones in `pipeline.py`/`engine.py`/`app.py`, untouched this
+   phase) writes to the persisted file unconditionally at ERROR level, regardless of
+   either gate, since ERROR is always above the configured threshold. The reviewer traced
+   every such call site by hand and found no currently-exploitable leak (the two likely
+   candidates -- `OllamaLLM` errors and `postprocess.py`'s guardrail fallbacks -- are both
+   caught and translated to safe string reasons before ever reaching a raw exception) --
+   but the architecture is "nobody has written a leaking exception message yet," not
+   "the system prevents one," a real robustness gap worth naming rather than silently
+   trusting. No code change made for this (no concrete bug to fix, and adding a
+   redaction `logging.Filter` speculatively risks its own bugs for a gap that is
+   currently only theoretical) -- recorded here so a future change to any exception's
+   `__str__` anywhere in the dependency tree gets reviewed with this specific risk in
+   mind.
+3. **Not a bug, scope note for 7E's docs**: the LLM speed probe always builds its test
+   prompt with the neutral tone profile and an empty glossary, while a real clean-up call
+   uses the app's actual resolved profile and the user's own, possibly large, learned
+   dictionary glossary (inlined into the system prompt verbatim) -- so a probe that
+   passes at startup is not a lifetime guarantee that every later real call will also
+   fit the budget as the dictionary grows over weeks of use; the per-call timeout/
+   fallback still protects correctness either way, just not the "never pay the timeout
+   cost" framing for every single utterance forever. Also confirmed (by design, already
+   documented): `/transcribe-file`'s per-request sessions (`warmup=False`) never run the
+   probe at all. Neither is a defect, but 7E's README/MORNING.md language about the
+   speed probe should not overclaim "LLM clean-up will never be slow again" -- it should
+   say "prevents the common case of a structurally-too-slow model costing every
+   dictation its fallback timeout," which is what it actually does.
+4. **Not a bug, scope note**: `llm_fewshot`/`llm_min_words` are configurable via
+   `VAANI_DICT_*` env vars for `python -m vaani dictate`, but `vaani/server/store.py`'s
+   `SettingsStore`/`vaani/server/engine.py`'s `real_factory()` never read them (`real_
+   factory` builds `DictationConfig` from explicit settings-dict kwargs, not `from_env()`)
+   -- so `python -m vaani serve` always uses the dataclass defaults (2, 8) for these two
+   fields regardless of env vars or `settings.json`, silently, with no error. Intentional
+   scope (7A's own design never claimed server/settings-API exposure for these two
+   fields), but worth 7E not implying otherwise in docs.
+5. **Minor, no production impact**: `tests/test_logging_setup.py`'s `tearDown()` resets
+   root-logger handlers/level and `threading.excepthook` but not the module-level `_log_
+   text_enabled` global; verified no test today is actually order-dependent on this
+   (every test that reads `transcripts_enabled()` elsewhere does so through a mock, and
+   in real code `setup_logging()` is only ever called once per process). Left as a
+   latent fragility for a future test, not fixed, since there is no live bug to regress-
+   test against.
+Re-verified after fix #1: full Python suite 1042 tests pass, `cargo check` in
+`desktop-app/src-tauri` still clean.
