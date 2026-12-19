@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window. TODO(6C): add the permission for whatever custom `read_session_file` / sidecar / tray commands are registered, scoped to this window.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

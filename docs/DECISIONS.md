@@ -1012,3 +1012,34 @@ Why safest/simplest to change later: both are narrow, additive, well-understood-
 fixes (one retry loop around one call; one test helper swapped in for a direct method
 call) that change no behavior under normal, uncontended conditions -- confirmed by
 re-running the full suite normally several times with no change in pass count or timing.
+
+## 2026-12-19 -- P6A: dependency versions, token-discovery fallback order, Rust crate layout
+Several judgment calls while scaffolding `desktop-app/`:
+- **Picked the newest *stable* major of each frontend tool, not literally the newest
+  registry version**: TypeScript ^5.9.3 (not the 7.x line), Vite ^6.4.6 (not 8.x), ESLint
+  ^9.39.5 (not 10.x), Vitest ^4.1.12 (not 5.x -- though bumped up to 4.x from an initial
+  3.x pick once `npm audit` showed 4.x fixes a critical `tinypool` prototype-pollution RCE
+  and a moderate `@vitest/mocker` path-traversal issue). Alternative: always take
+  `npm view <pkg> version`'s literal latest -- rejected as needlessly risky for
+  cross-dependency interop (typescript-eslint, @vitejs/plugin-react, Testing Library) this
+  early, when the newest majors have had little real-world mileage yet.
+- **`@testing-library/jest-dom` pinned to exactly `6.9.1`** (not `^6.10.0`) because npm's
+  own install-time deprecation notice named `6.10.0` an incorrect minor release with
+  breaking changes and told installers to use `6.9.1` for the 6.x line -- followed the
+  maintainer's own published guidance rather than taking the newest 6.x tag blindly.
+- **Token/port discovery order (`src/api/session.ts`)**: Tauri's real `invoke("read_
+  session_file")` command first (not implemented until 6C, currently always falls
+  through), then a `?token=&host=&port=` URL query param, then a pasted-and-
+  localStorage-persisted session from a future "paste your token" UI (6B's job to build
+  the input). Alternative considered: make the query-param path the *only* browser-mode
+  fallback -- rejected, since the P6 spec explicitly asks for "a paste box" as a fallback
+  for browser-mode development, and persisting it across reloads via localStorage avoids
+  re-pasting on every dev-server restart.
+- **Rust crate split (`main.rs` thin entry point calling `lib.rs::run()`)** rather than one
+  file, even though 6A's own Rust-side work is just the default scaffold with no real
+  commands yet: this is the layout 6C needs anyway to register `read_session_file` and any
+  tray/sidecar/overlay commands via `tauri::generate_handler![]` without restructuring
+  files 6A already wrote -- cheaper to set up now than to have 6C refactor around it.
+Why safest/simplest to change later: all are either reversible dependency-version pins
+(bump later, same `package.json` shape) or a file layout/fallback order that only adds
+seams for 6B/6C, changing nothing either part is required to keep.

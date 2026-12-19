@@ -1,0 +1,18 @@
+.vaani-app {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.vaani-app__title {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  margin: 0 0 var(--space-4) 0;
+  color: var(--color-text);
+}
+
+.vaani-app__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}

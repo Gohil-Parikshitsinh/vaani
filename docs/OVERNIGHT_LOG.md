@@ -1094,3 +1094,40 @@ several times), and the `taskset -c 0` reproduction now finishes in ~43s with tw
 named `AssertionError` failures instead of hanging for the job's full timeout.
 Full suite after all of the above: 975 tests pass under normal conditions, 10 skipped.
 Pushed as a third follow-up commit.
+
+# Phase 6: Desktop app (Tauri v2 + React + TypeScript)
+
+Phase 5 is fully clean, reviewed and CI-confirmed (commit `36d4813`, both CI jobs green).
+Starting Phase 6 per docs/prompts/P6-desktop-app.md: 6A scaffold (serial first), then 6B
+screens / 6C Tauri shell, then 6D integration. New tech stack for this phase (Node 22,
+TypeScript, Rust/Cargo/Tauri v2) -- confirmed all four toolchains (`node`, `npm`, `cargo`,
+`rustup`) are present in this sandbox before starting.
+
+## 6A: scaffold + API client + design system -- done
+New top-level `desktop-app/` folder (separate from the Python package `vaani/desktop/`,
+untouched). Tauri v2 + React 19 + TypeScript (strict) + Vite 6, ESLint (flat config,
+typescript-eslint `recommendedTypeChecked`), Vitest + Testing Library.
+- `src/api/`: a typed client for every `docs/API.md` endpoint (`/health`, `/status`,
+  `/engine/*`, `/devices`, `/settings`, `/dictionary`, `/history`, `/transcribe-file`) plus
+  a hand-rolled `/events` WebSocket client with full-jitter exponential backoff reconnect
+  (500ms-15s), and `session.ts` for token/port discovery (Tauri `invoke("read_session_
+  file")` first, falling back to a `?token=&host=&port=` query param or a pasted-and-
+  persisted session in browser/dev mode). 40 unit tests, all against mocked `fetch`/
+  `WebSocket`, no real network.
+- Design system: `src/styles/theme.css` -- system font stack (Segoe UI + Nirmala UI
+  fallback for Devanagari/Gujarati), light/dark via `prefers-color-scheme`, 8px spacing
+  grid, one accent color, visible focus rings. `Button`/`Card`/`StatusPill` shared
+  components, each with its own tests. `App.tsx` is only a design-system smoke test (not a
+  real screen -- that's 6B's job).
+- Tauri shell files exist in minimal, buildable form (default scaffold, app id
+  `com.gohil.vaani`, no real sidecar/tray/overlay logic yet -- that's 6C's job): `Cargo.
+  toml`/`Cargo.lock`, `tauri.conf.json`, `main.rs`/`lib.rs`, a real icon set (not the CLI's
+  placeholder), `capabilities/default.json` granting only `core:default` so far.
+- Verified independently by the orchestrator (not just taking the subagent's word for it),
+  all from a clean `npm install` in `desktop-app/`: `npm run typecheck` (`tsc -b --noEmit`)
+  0 errors, `npm run lint` 0 errors, `npm test` 40/40 passed, `npm run build` succeeds
+  (~226KB JS / ~4KB CSS, gzip ~70KB/~1.2KB), `cargo check` in `src-tauri` succeeds (GTK/
+  WebKit system libs the sandbox lacked by default were installed via `apt-get` first).
+  `git status`/`git add -A -n desktop-app/` confirm nothing outside `desktop-app/` was
+  touched and `node_modules`/`dist`/`src-tauri/target` are correctly gitignored (47 files
+  staged, no stray build output).
