@@ -31,7 +31,10 @@ from vaani.desktop.interfaces import (
     TextInjector,
 )
 from vaani.desktop.settings import DesktopSettings
+import numpy as np
+
 from vaani.dictation.pipeline import DictationSession
+from vaani.dictation.types import FRAME_SAMPLES, SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,12 @@ _FRAME_READ_TIMEOUT_S = 0.05
 # How long to wait for the next hotkey event while idle (just keeps the loop from
 # spinning; any value small enough to notice stop() promptly is fine).
 _IDLE_POLL_TIMEOUT_S = 0.2
+# Upper bound on frames fed per loop pass, so queued hotkey events are still noticed while a
+# backlog is being caught up (64 frames = about 2 s of audio).
+_MAX_FRAMES_PER_PUMP = 64
+# Peak frame RMS (int16 units) below which an utterance with no text is reported as "no sound
+# from the microphone". Normal speech peaks in the thousands; a muted mic stays near 0.
+_QUIET_PEAK_LEVEL = 100.0
 
 
 class _State(str, Enum):
@@ -133,6 +142,8 @@ class DictationApp:
         self._state = _State.IDLE
         self._current_app: AppInfo | None = None
         self._audio_error_streak = 0
+        self._frames_fed = 0
+        self._peak_level = 0.0
         self._should_stop = False
         self._stopped = False
         self._stop_lock = threading.Lock()
@@ -180,16 +191,26 @@ class DictationApp:
     # -- controller loop (runs on the thread that called run()) -------------------------
 
     def _loop_once(self) -> None:
-        timeout = _FRAME_READ_TIMEOUT_S if self._state is _State.DICTATING else _IDLE_POLL_TIMEOUT_S
-        try:
-            event = self._events.get(timeout=timeout)
-        except queue.Empty:
-            event = None
-        if event is not None:
-            self._handle_event(event)
-            return
         if self._state is _State.DICTATING:
-            self._pump_frame()
+            # Never block on the event queue while dictating: the microphone delivers a frame
+            # every 32 ms, and blocking here (as an earlier version did, 50 ms per frame) made
+            # the controller fall behind so almost all audio reached the transcriber only after
+            # release, which defeated streaming. Events are still checked between frame bursts
+            # (at most every _FRAME_READ_TIMEOUT_S), which is fine for hotkey release latency.
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                event = None
+            if event is not None:
+                self._handle_event(event)
+                return
+            self._pump_frames()
+            return
+        try:
+            event = self._events.get(timeout=_IDLE_POLL_TIMEOUT_S)
+        except queue.Empty:
+            return
+        self._handle_event(event)
 
     def _handle_event(self, event: HotkeyEvent) -> None:
         if event is HotkeyEvent.PRESS:
@@ -201,15 +222,28 @@ class DictationApp:
         else:  # pragma: no cover - defensive
             self._log(f"ignoring unknown hotkey event: {event!r}")
 
-    def _pump_frame(self) -> None:
-        try:
-            frame = self._audio.read(_FRAME_READ_TIMEOUT_S)
-        except AudioError as exc:
-            self._log(f"audio error: {exc}")
-            self._abort_utterance_on_audio_error()
-            return
-        if frame is not None:
-            self._session.feed(frame)
+    def _pump_frames(self) -> None:
+        """Wait briefly for the next frame, then feed everything already queued (bounded, so
+        hotkey events are still checked regularly)."""
+        timeout = _FRAME_READ_TIMEOUT_S
+        for _ in range(_MAX_FRAMES_PER_PUMP):
+            try:
+                frame = self._audio.read(timeout)
+            except AudioError as exc:
+                self._log(f"audio error: {exc}")
+                self._abort_utterance_on_audio_error()
+                return
+            if frame is None:
+                return
+            self._feed(frame)
+            timeout = 0.0
+
+    def _feed(self, frame) -> None:
+        self._frames_fed += 1
+        level = float(np.sqrt(np.mean(np.square(frame.astype(np.float32))))) if len(frame) else 0.0
+        if level > self._peak_level:
+            self._peak_level = level
+        self._session.feed(frame)
 
     # -- event handlers -------------------------------------------------------------------
 
@@ -232,6 +266,8 @@ class DictationApp:
             self._note_utterance_outcome(audio_error=True)
             return
         self._current_app = app
+        self._frames_fed = 0
+        self._peak_level = 0.0
         self._state = _State.DICTATING
         self._beeper.start()
         self._log(f"dictating... ({app.exe or 'unknown app'})")
@@ -319,7 +355,7 @@ class DictationApp:
                 return True
             if frame is None:
                 return False
-            self._session.feed(frame)
+            self._feed(frame)
 
     def _abort_utterance_on_audio_error(self) -> None:
         try:
@@ -365,6 +401,15 @@ class DictationApp:
         )
         if result.fallback_reason:
             self._log(f"  fallback: {result.fallback_reason}")
+        audio_s = self._frames_fed * FRAME_SAMPLES / SAMPLE_RATE
+        self._log(
+            f"  audio: {audio_s:.1f}s, {result.segments} segment(s), peak level {self._peak_level:.0f}"
+        )
+        if not preview and self._frames_fed and self._peak_level < _QUIET_PEAK_LEVEL:
+            self._log(
+                "  no sound from the microphone: is it muted, or is the wrong device selected? "
+                "(see --mic and python tests/live_audio.py)"
+            )
         if inject_result is not None:
             self._log(f"  inject: {inject_result.method.value} ({inject_result.chars} chars)")
 

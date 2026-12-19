@@ -225,6 +225,32 @@ class FullCycleTests(unittest.TestCase):
         self.assertEqual(len(set(harness.session.feed_threads)), 1)
         self.assertNotIn(threading.get_ident(), harness.session.feed_threads)
 
+    def test_controller_keeps_up_with_the_microphone(self) -> None:
+        # Regression: the controller used to block 50 ms on the event queue before reading each
+        # single frame, so it consumed fewer frames than the mic produced (one per 32 ms) and
+        # streaming transcription only started after release. One loop pass must now feed every
+        # frame already captured (up to the per-pass cap).
+        harness = _AppHarness(self, frames=_frames(40))
+        app = harness.app
+        app._audio.open()
+        app._handle_event(HotkeyEvent.PRESS)
+        app._loop_once()
+        self.assertEqual(len(harness.session.feed_threads), 40)
+        app._handle_event(HotkeyEvent.RELEASE)
+        self.assertTrue(harness.has_log_containing("audio: 1.3s"))
+        app.stop()
+
+    def test_silent_utterance_reports_a_muted_microphone(self) -> None:
+        harness = _AppHarness(self, frames=_frames(30), vad_script=[0.0] * 30)
+        app = harness.app
+        app._audio.open()
+        app._handle_event(HotkeyEvent.PRESS)
+        app._loop_once()
+        app._handle_event(HotkeyEvent.RELEASE)
+        app.stop()
+        self.assertTrue(harness.has_log_containing("no sound from the microphone"))
+        self.assertEqual(harness.injector.calls, [])
+
     def test_cancel_via_tap_or_esc_injects_nothing(self) -> None:
         harness = _AppHarness(self, frames=_frames(5))
         harness.start()
