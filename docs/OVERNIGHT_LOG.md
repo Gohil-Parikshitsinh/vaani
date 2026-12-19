@@ -1547,3 +1547,25 @@ not a cache hit); frontend `npm run typecheck`/`lint`/`test` (90)/`build` all pa
 unchanged; full Python suite 1042 tests pass unchanged; CI YAML parses (3 jobs); the
 committed binary placeholders are genuinely tiny (691 bytes + an empty dir), not
 accidentally real build output.
+
+## 7D: wake word guide -- done
+New `docs/WAKE_WORD.md`: how to train a custom "Hey Vaani" openWakeWord model, built
+entirely from real sources actually fetched (openWakeWord's own GitHub README and
+training notebooks, its synthetic-data-generation doc, a real first-hand GitHub
+discussion about training a custom wake word), not invented from memory -- per this
+project's own "never guess an unmeasured number" rule applied to instructional accuracy,
+not just WER/latency. Covers: the real training mechanism (100% synthetic TTS speech via
+WaveGlow/VITS with speaker-embedding interpolation, English-only today since the TTS
+models are English-only), honestly-scoped time/GPU expectations (only the documented
+~10-minute clip-generation sub-step and the README's own "<1 hour" claim for the
+*simplified* notebook are sourced; the detailed notebook's total end-to-end time is
+explicitly marked "not verified -- not documented anywhere found", rather than guessed),
+and how to actually USE a trained model (`VAANI_WAKE`/`VAANI_WAKE_THRESHOLD`, both
+already working today -- confirmed directly against `vaani/config.py`/`vaani/wake.py`,
+not assumed). Explicitly states training was NOT attempted tonight (no GPU, no
+interactive Colab, no way to validate a trained file against real audio here). One
+pointer line added to the root `README.md`'s existing "Known limitations" section (no
+other restructuring).
+Verified independently by the orchestrator: `VAANI_WAKE`/`VAANI_WAKE_THRESHOLD` really
+are read exactly as the doc describes (`grep` against `vaani/config.py`/`vaani/wake.py`
+confirms both). Full suite re-run: 1042 tests, unaffected (docs-only change).

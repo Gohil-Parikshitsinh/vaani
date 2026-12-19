@@ -204,6 +204,7 @@ python tests/test_chat.py
 
 - Windows is the only tested platform.
 - Built-in wake words are "hey jarvis", "alexa" and "hey mycroft" until a custom wake word is trained.
+  See `docs/WAKE_WORD.md` for how to train a custom "Hey Vaani" model (not attempted yet).
 - Spoken answers use the default Windows voice; Hindi and Gujarati replies need matching voices installed.
 - The assistant cannot look up live information (news, weather, prices).
 
