@@ -21,13 +21,30 @@ the owner has tested. Package: `vaani/desktop/` (Windows integration, kept separ
 ```
 - Serial first: 2A.  Parallel: 2B, 2C, 2D, 2E (independent).  Last: 2F, after 1G is built on `dev` and merged in.
 
-## 2A Contracts and fakes (S)
-`vaani/desktop/interfaces.py`, `tests/desktop_fakes.py`
-- Protocols: `HotkeyListener` (start(on_press, on_release), stop()), `TextInjector` (inject(text) -> InjectResult),
-  `ForegroundApp` (current() -> AppInfo(exe, title, pid, elevated)), `AudioSource` (start(), stop(), frames
-  iterator of 512-sample int16 blocks).
-- `InjectResult`: method used (typed / pasted / failed), chars, elapsed ms, error.
-- Fakes for each, so 2F can be tested end to end online.
+## 2A Contracts and fakes (S) -- done
+`vaani/desktop/interfaces.py`, `vaani/desktop/settings.py`, `tests/desktop_fakes.py`
+- Protocols: `HotkeyListener` (`start(callback: Callable[[HotkeyEvent], None])`, `stop()`, `running`),
+  `TextInjector` (`inject(text, *, app=None) -> InjectResult`), `ForegroundAppProvider`
+  (`current() -> AppInfo`), `AudioSource` (`open()`, `start_capture()`, `stop_capture()`,
+  `read(timeout_s) -> np.ndarray | None`, `close()`, `overflows`).
+- `HotkeyEvent` (PRESS/RELEASE/CANCEL), `InjectMethod` (TYPED/PASTED/CLIPBOARD_ONLY/FAILED), `AppInfo`
+  (exe/title/pid/elevated, frozen), `InjectResult` (method/chars/elapsed_ms/error, frozen).
+  `DesktopError`/`HotkeyError`/`InjectError`/`AudioError`.
+- `DesktopSettings` (frozen dataclass, `from_env()` with `VAANI_*` overrides and validation, same style as
+  `vaani/dictation/config.py`): hotkey, hotkey_mode, min_hold_ms, max_hold_s, mic_device, preroll_ms,
+  paste_threshold_chars, type_chunk_units, type_chunk_pause_ms, clipboard_restore_delay_ms, newline_mode,
+  exclude_from_clipboard_history, beeps.
+- Fakes: `FakeHotkey`, `FakeInjector`, `FakeForegroundApp`, `FakeAudioSource` (pre-roll released at
+  `start_capture()`, `read()` returns `None` once exhausted or not capturing) -- so 2F can be tested end to
+  end online. All verified to satisfy their Protocols (`isinstance` checks).
+- Tests: 42, covering enum values, dataclass immutability, error hierarchy, settings defaults/every env
+  override/validation failures, every fake's behavior, Protocol conformance, and a subprocess check that
+  `import vaani.desktop` never imports `sounddevice`.
+- Deviation from this sketch: interface names follow the more detailed `docs/prompts/2A-contracts.md` spec
+  rather than this file's shorthand -- `ForegroundAppProvider` (not `ForegroundApp`), and `AudioSource` uses
+  `open()`/`start_capture()`/`stop_capture()`/`read()` (not a bare `start()`/`stop()`/frames-iterator), since
+  that spec is the more detailed, later-written authority (same pattern as Phase 1's part files overriding
+  this document's earlier sketch).
 
 ## 2B Global hotkey (M)
 `vaani/desktop/hotkey.py`, `tests/live_hotkey.py`

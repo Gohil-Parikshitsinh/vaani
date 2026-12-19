@@ -29,6 +29,9 @@ tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictatio
   test_dictation_ollama.py, test_dictation_profiles.py, test_dictation_postprocess.py,
   test_dictation_pipeline.py, test_dictation_cli.py, fakes.py (dictation test fakes), live_transcribe.py,
   live_postprocess.py (owner-run live checks)
+vaani/desktop/: interfaces.py (HotkeyListener, TextInjector, ForegroundAppProvider, AudioSource Protocols;
+  HotkeyEvent, InjectMethod, AppInfo, InjectResult; DesktopError/HotkeyError/InjectError/AudioError),
+  settings.py (DesktopSettings) -- 2A contracts only; no Win32/sounddevice code yet
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 
 ## Status
@@ -36,11 +39,13 @@ Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths,
 system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1G done: dictation contracts/config/
 tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching, streaming
 Whisper transcriber, Ollama LLM post-processor with guardrails/fallback, and the `DictationSession` pipeline +
-file CLI joining all of it (`python -m vaani.dictation clip.wav`).
-Next: Phase 2 (hotkey + injector; see docs/PLAN.md). Owner: run `python -m vaani.dictation clip.wav --lang hi
---realtime` (with and without `--no-llm`) on a real recorded clip and report what it prints; also run
-`tests/live_postprocess.py` with Ollama running and report median llm_ms + fallback count (tunes the 1.5s
-timeout default) if not already done. Update this status after each phase.
+file CLI joining all of it (`python -m vaani.dictation clip.wav`). Phase 2A done on branch `phase2`: desktop
+contracts, settings and fakes (hotkey/inject/foreground-app/audio Protocols; no Win32 yet).
+Next: Phase 2B-2E in parallel (hotkey, text injection, active-app detection, mic capture; see docs/PHASE2.md),
+then 2F (`python -m vaani dictate`), then merge `phase2` into `dev`. Owner: run `python -m vaani.dictation
+clip.wav --lang hi --realtime` (with and without `--no-llm`) on a real recorded clip and report what it
+prints; also run `tests/live_postprocess.py` with Ollama running and report median llm_ms + fallback count
+(tunes the 1.5s timeout default) if not already done. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.
