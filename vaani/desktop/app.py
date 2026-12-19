@@ -1,0 +1,515 @@
+"""Phase 2F: `python -m vaani dictate` -- the first usable dictation app, joining the
+Windows desktop layer (2B hotkey, 2C injection, 2D active-app, 2E microphone) with Phase
+1's `DictationSession`.
+
+`DictationApp` depends only on the interfaces in `vaani.desktop.interfaces` and on
+`DictationSession`, never on a concrete Windows class, so it is fully unit-tested on Linux
+with fakes (`tests/desktop_fakes.py`, `tests/fakes.py`). `main()` is the only place that
+wires up the real Win32/hardware implementations.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import logging
+import queue
+import sys
+import threading
+import time
+from enum import Enum
+from typing import Callable
+
+from vaani.desktop.interfaces import (
+    AppInfo,
+    AudioError,
+    AudioSource,
+    ForegroundAppProvider,
+    HotkeyEvent,
+    HotkeyListener,
+    InjectError,
+    InjectMethod,
+    TextInjector,
+)
+from vaani.desktop.settings import DesktopSettings
+import numpy as np
+
+from vaani.dictation.pipeline import DictationSession
+from vaani.dictation.types import FRAME_SAMPLES, SAMPLE_RATE
+
+logger = logging.getLogger(__name__)
+
+# How many consecutive utterances may fail on an audio error before the app gives up and
+# stops itself -- a disconnected/misbehaving device should not spin forever.
+_MAX_AUDIO_ERROR_STREAK = 3
+
+# Frame-read timeout while dictating: short enough that a RELEASE/CANCEL event already
+# queued is noticed promptly, long enough not to busy-loop against a real blocking read.
+_FRAME_READ_TIMEOUT_S = 0.05
+# How long to wait for the next hotkey event while idle (just keeps the loop from
+# spinning; any value small enough to notice stop() promptly is fine).
+_IDLE_POLL_TIMEOUT_S = 0.2
+# Upper bound on frames fed per loop pass, so queued hotkey events are still noticed while a
+# backlog is being caught up (64 frames = about 2 s of audio).
+_MAX_FRAMES_PER_PUMP = 64
+# Peak frame RMS (int16 units) below which an utterance with no text is reported as "no sound
+# from the microphone". Normal speech peaks in the thousands; a muted mic stays near 0.
+_QUIET_PEAK_LEVEL = 100.0
+
+
+class _State(str, Enum):
+    IDLE = "idle"
+    DICTATING = "dictating"
+
+
+class _NullBeeper:
+    """No sound: the default off Windows, or when settings.beeps is False."""
+
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+    def cancel(self) -> None: ...
+    def error(self) -> None: ...
+
+
+class _WinsoundBeeper:
+    """winsound (stdlib, Windows-only) feedback tones, played on a background thread so a
+    beep never delays audio capture or frame feeding."""
+
+    def _play(self, frequency: int, duration_ms: int) -> None:
+        def _beep() -> None:
+            import winsound  # Windows-only stdlib module; never imported elsewhere
+
+            try:
+                winsound.Beep(frequency, duration_ms)
+            except Exception:  # pragma: no cover - best-effort feedback only
+                logger.debug("winsound.Beep failed", exc_info=True)
+
+        threading.Thread(target=_beep, daemon=True).start()
+
+    def start(self) -> None:
+        self._play(880, 80)
+
+    def stop(self) -> None:
+        self._play(660, 80)
+
+    def cancel(self) -> None:
+        self._play(440, 120)
+
+    def error(self) -> None:
+        self._play(220, 220)
+
+
+def _default_beeper(settings: DesktopSettings):
+    if settings.beeps and sys.platform == "win32":
+        return _WinsoundBeeper()
+    return _NullBeeper()
+
+
+class DictationApp:
+    """Owns the hotkey listener, the audio source, the injector, the foreground-app
+    provider and one `DictationSession`, and drives the press -> dictate -> release ->
+    inject cycle.
+
+    Threading: the hotkey listener's own thread only ever puts `HotkeyEvent`s on a queue
+    (`_on_hotkey_event`, called back from that thread, must stay fast and non-blocking).
+    `run()` is the controller: it owns the only thread that ever touches `session` or
+    reads from `audio`, as `DictationSession` requires.
+    """
+
+    def __init__(
+        self,
+        session: DictationSession,
+        hotkey: HotkeyListener,
+        audio: AudioSource,
+        injector: TextInjector,
+        foreground: ForegroundAppProvider,
+        settings: DesktopSettings,
+        *,
+        beeper=None,
+        log: Callable[..., None] = print,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._session = session
+        self._hotkey = hotkey
+        self._audio = audio
+        self._injector = injector
+        self._foreground = foreground
+        self._settings = settings
+        self._beeper = beeper if beeper is not None else _default_beeper(settings)
+        self._log = log
+        self._clock = clock
+
+        self._events: queue.Queue[HotkeyEvent] = queue.Queue()
+        self._state = _State.IDLE
+        self._current_app: AppInfo | None = None
+        self._audio_error_streak = 0
+        self._frames_fed = 0
+        self._peak_level = 0.0
+        self._should_stop = False
+        self._stopped = False
+        self._stop_lock = threading.Lock()
+
+    # -- lifecycle ----------------------------------------------------------------------
+
+    def run(self) -> None:
+        """Blocks until `stop()` is called (or Ctrl+C), processing hotkey events and, while
+        dictating, audio frames, on this one thread."""
+        self._audio.open()
+        self._hotkey.start(self._on_hotkey_event)
+        try:
+            while not self._should_stop:
+                self._loop_once()
+        except KeyboardInterrupt:
+            self._log("interrupted")
+        finally:
+            self.stop()
+
+    def stop(self) -> None:
+        """Idempotent: closes the hotkey listener, the audio source and the session."""
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+        self._should_stop = True
+        try:
+            self._hotkey.stop()
+        except Exception:
+            logger.exception("hotkey.stop() failed")
+        try:
+            self._audio.close()
+        except Exception:
+            logger.exception("audio.close() failed")
+        try:
+            self._session.close()
+        except Exception:
+            logger.exception("session.close() failed")
+
+    # -- hotkey callback (runs on the hotkey listener's own thread) ---------------------
+
+    def _on_hotkey_event(self, event: HotkeyEvent) -> None:
+        self._events.put(event)
+
+    # -- controller loop (runs on the thread that called run()) -------------------------
+
+    def _loop_once(self) -> None:
+        if self._state is _State.DICTATING:
+            # Never block on the event queue while dictating: the microphone delivers a frame
+            # every 32 ms, and blocking here (as an earlier version did, 50 ms per frame) made
+            # the controller fall behind so almost all audio reached the transcriber only after
+            # release, which defeated streaming. Events are still checked between frame bursts
+            # (at most every _FRAME_READ_TIMEOUT_S), which is fine for hotkey release latency.
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                event = None
+            if event is not None:
+                self._handle_event(event)
+                return
+            self._pump_frames()
+            return
+        try:
+            event = self._events.get(timeout=_IDLE_POLL_TIMEOUT_S)
+        except queue.Empty:
+            return
+        self._handle_event(event)
+
+    def _handle_event(self, event: HotkeyEvent) -> None:
+        if event is HotkeyEvent.PRESS:
+            self._on_press()
+        elif event is HotkeyEvent.RELEASE:
+            self._on_release()
+        elif event is HotkeyEvent.CANCEL:
+            self._on_cancel()
+        else:  # pragma: no cover - defensive
+            self._log(f"ignoring unknown hotkey event: {event!r}")
+
+    def _pump_frames(self) -> None:
+        """Wait briefly for the next frame, then feed everything already queued (bounded, so
+        hotkey events are still checked regularly)."""
+        timeout = _FRAME_READ_TIMEOUT_S
+        for _ in range(_MAX_FRAMES_PER_PUMP):
+            try:
+                frame = self._audio.read(timeout)
+            except AudioError as exc:
+                self._log(f"audio error: {exc}")
+                self._abort_utterance_on_audio_error()
+                return
+            if frame is None:
+                return
+            self._feed(frame)
+            timeout = 0.0
+
+    def _feed(self, frame) -> None:
+        self._frames_fed += 1
+        level = float(np.sqrt(np.mean(np.square(frame.astype(np.float32))))) if len(frame) else 0.0
+        if level > self._peak_level:
+            self._peak_level = level
+        self._session.feed(frame)
+
+    # -- event handlers -------------------------------------------------------------------
+
+    def _on_press(self) -> None:
+        if self._state is not _State.IDLE:
+            self._log("press ignored: a dictation is already in progress")
+            return
+        app = self._foreground.current()
+        try:
+            self._session.begin(app=app.exe)
+        except Exception as exc:
+            self._log(f"could not start dictation: {exc}")
+            return
+        try:
+            self._audio.start_capture()
+        except AudioError as exc:
+            self._log(f"audio error on start: {exc}")
+            self._session.cancel()
+            self._beeper.error()
+            self._note_utterance_outcome(audio_error=True)
+            return
+        self._current_app = app
+        self._frames_fed = 0
+        self._peak_level = 0.0
+        self._state = _State.DICTATING
+        self._beeper.start()
+        self._log(f"dictating... ({app.exe or 'unknown app'})")
+
+    def _on_release(self) -> None:
+        if self._state is not _State.DICTATING:
+            return  # stray release (e.g. toggle-mode quirk); nothing to do
+        release_t0 = self._clock()
+        audio_error = self._drain_captured_frames()
+        try:
+            self._audio.stop_capture()
+        except AudioError as exc:
+            self._log(f"audio error stopping capture: {exc}")
+            audio_error = True
+        self._beeper.stop()
+
+        try:
+            result = self._session.end()
+        except Exception as exc:  # pragma: no cover - DictationSession.end() absorbs its own
+            self._log(f"unexpected error ending dictation: {exc}")
+            self._beeper.error()
+            self._state = _State.IDLE
+            self._current_app = None
+            self._note_utterance_outcome(audio_error=audio_error)
+            return
+
+        app = self._current_app
+        inject_ms = 0.0
+        inject_result = None
+        if result.final_text:
+            t_inject = self._clock()
+            try:
+                inject_result = self._injector.inject(result.final_text, app=app)
+            except InjectError as exc:
+                self._log(f"inject error: {exc}")
+                self._beeper.error()
+            except Exception as exc:  # pragma: no cover - defensive
+                self._log(f"unexpected inject error: {exc}")
+                self._beeper.error()
+            else:
+                inject_ms = (self._clock() - t_inject) * 1000.0
+                if inject_result.method is InjectMethod.CLIPBOARD_ONLY:
+                    self._beeper.error()
+                    self._log("Admin window: text copied, press Ctrl+V")
+                elif inject_result.method is InjectMethod.FAILED:
+                    self._beeper.error()
+                    self._log(f"injection failed: {inject_result.error}")
+
+        total_ms = (self._clock() - release_t0) * 1000.0
+        self._log_summary(result, inject_ms, total_ms, inject_result)
+
+        self._state = _State.IDLE
+        self._current_app = None
+        self._note_utterance_outcome(audio_error=audio_error)
+
+    def _on_cancel(self) -> None:
+        if self._state is not _State.DICTATING:
+            return
+        audio_error = False
+        try:
+            self._audio.stop_capture()
+        except AudioError as exc:
+            self._log(f"audio error on cancel: {exc}")
+            audio_error = True
+        try:
+            self._session.cancel()
+        except Exception as exc:  # pragma: no cover - defensive
+            self._log(f"unexpected error cancelling dictation: {exc}")
+        self._beeper.cancel()
+        self._log("cancelled")
+        self._state = _State.IDLE
+        self._current_app = None
+        self._note_utterance_outcome(audio_error=audio_error)
+
+    # -- helpers --------------------------------------------------------------------------
+
+    def _drain_captured_frames(self) -> bool:
+        """Feed every frame already captured before stopping the stream. Returns True if an
+        AudioError interrupted the drain."""
+        while True:
+            try:
+                frame = self._audio.read(0.0)
+            except AudioError as exc:
+                self._log(f"audio error while draining: {exc}")
+                return True
+            if frame is None:
+                return False
+            self._feed(frame)
+
+    def _abort_utterance_on_audio_error(self) -> None:
+        try:
+            self._audio.stop_capture()
+        except AudioError:
+            pass
+        try:
+            self._session.cancel()
+        except Exception:  # pragma: no cover - defensive
+            logger.exception("session.cancel() failed while aborting on audio error")
+        self._beeper.error()
+        self._state = _State.IDLE
+        self._current_app = None
+        self._note_utterance_outcome(audio_error=True)
+
+    def _note_utterance_outcome(self, *, audio_error: bool) -> None:
+        if audio_error:
+            self._audio_error_streak += 1
+            if self._audio_error_streak >= _MAX_AUDIO_ERROR_STREAK:
+                self._log(
+                    f"{self._audio_error_streak} microphone errors in a row; stopping vaani dictate"
+                )
+                self._should_stop = True
+        else:
+            self._audio_error_streak = 0
+
+    def _log_summary(self, result, inject_ms: float, total_ms: float, inject_result) -> None:
+        path = result.path.value if hasattr(result.path, "value") else result.path
+        preview = result.final_text
+        if len(preview) > 60:
+            preview = preview[:57] + "..."
+        if preview:
+            self._log(f'dictated ({path}, {result.language or "?"}): "{preview}"')
+        else:
+            self._log(f"dictated ({path}): (no text)")
+
+        timings = result.timings_ms
+        stt_wait = timings.get("stt_wait_ms", 0.0)
+        cleanup = timings.get("cleanup_done", 0.0)
+        self._log(
+            f"  timings: stt_wait={stt_wait:.1f}ms cleanup={cleanup:.1f}ms "
+            f"inject={inject_ms:.1f}ms total={total_ms:.1f}ms"
+        )
+        if result.fallback_reason:
+            self._log(f"  fallback: {result.fallback_reason}")
+        audio_s = self._frames_fed * FRAME_SAMPLES / SAMPLE_RATE
+        self._log(
+            f"  audio: {audio_s:.1f}s, {result.segments} segment(s), peak level {self._peak_level:.0f}"
+        )
+        if not preview and self._frames_fed and self._peak_level < _QUIET_PEAK_LEVEL:
+            self._log(
+                "  no sound from the microphone: is it muted, or is the wrong device selected? "
+                "(see --mic and python tests/live_audio.py)"
+            )
+        if inject_result is not None:
+            self._log(f"  inject: {inject_result.method.value} ({inject_result.chars} chars)")
+
+
+# ---------------------------------------------------------------------------------------
+# CLI entry point
+# ---------------------------------------------------------------------------------------
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m vaani dictate",
+        description="Hold a global hotkey, speak, and get clean text typed into the active app.",
+    )
+    parser.add_argument("--hotkey", default=None, help="chord to hold/press, e.g. ctrl+win (default: ctrl+win)")
+    parser.add_argument("--mode", choices=("hold", "toggle"), default=None, help="hold-to-talk or press-to-toggle")
+    parser.add_argument("--mic", default=None, help="microphone device name or index")
+    parser.add_argument("--lang", choices=("en", "hi", "gu"), default=None, help="force a language instead of auto-detect")
+    parser.add_argument("--no-llm", action="store_true", help="disable the LLM clean-up pass (rule-based only)")
+    parser.add_argument("--model", default="small", help="Whisper model size (default: small)")
+    parser.add_argument("--llm-model", default=None, help="Ollama model name for clean-up")
+    parser.add_argument("--llm-timeout", type=float, default=None, help="LLM clean-up timeout in seconds")
+    parser.add_argument("--no-beeps", action="store_true", help="disable audio feedback tones")
+    return parser
+
+
+def _settings_from_args(args: argparse.Namespace) -> DesktopSettings:
+    settings = DesktopSettings.from_env()
+    overrides: dict = {}
+    if args.hotkey is not None:
+        overrides["hotkey"] = args.hotkey
+    if args.mode is not None:
+        overrides["hotkey_mode"] = args.mode
+    if args.mic is not None:
+        overrides["mic_device"] = args.mic
+    if args.no_beeps:
+        overrides["beeps"] = False
+    return dataclasses.replace(settings, **overrides) if overrides else settings
+
+
+def _dictation_config_from_args(args: argparse.Namespace):
+    from vaani.dictation.config import DictationConfig
+
+    config = DictationConfig.from_env()
+    overrides: dict = {}
+    if args.lang is not None:
+        overrides["language"] = args.lang
+    if args.no_llm:
+        overrides["llm_enabled"] = False
+    if args.llm_model is not None:
+        overrides["llm_model"] = args.llm_model
+    if args.llm_timeout is not None:
+        overrides["llm_timeout_s"] = args.llm_timeout
+    return dataclasses.replace(config, **overrides) if overrides else config
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_arg_parser()
+    args = parser.parse_args(argv)
+
+    if sys.platform != "win32":
+        print(
+            "vaani dictate is Windows-only: it needs the global keyboard hook, SendInput, "
+            "foreground-window and microphone APIs that are only available on Windows."
+        )
+        return 2
+
+    from vaani.desktop.audio import MicrophoneSource
+    from vaani.desktop.hotkey import WindowsHotkeyListener
+    from vaani.desktop.inject import WindowsInjector
+    from vaani.desktop.window import WindowsForegroundApp
+    from vaani.dictation.pipeline import build_session
+
+    settings = _settings_from_args(args)
+    config = _dictation_config_from_args(args)
+
+    session = build_session(
+        config,
+        whisper_model=args.model,
+        use_llm=not args.no_llm,
+        llm_model=args.llm_model,
+        warmup=True,
+    )
+    hotkey = WindowsHotkeyListener(settings)
+    audio = MicrophoneSource(settings)
+    injector = WindowsInjector(settings)
+    foreground = WindowsForegroundApp()
+
+    app = DictationApp(session, hotkey, audio, injector, foreground, settings)
+
+    print(f"Hotkey: {settings.hotkey} ({settings.hotkey_mode})")
+    print(f"Mic: {settings.mic_device or 'default'}")
+    print(f"Whisper model: {args.model}")
+    print(f"LLM clean-up: {'disabled (--no-llm)' if args.no_llm else 'enabled (see above for availability)'}")
+    verb = "hold" if settings.hotkey_mode == "hold" else "press"
+    print(f"Ready: {verb} {settings.hotkey} and speak")
+
+    app.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
