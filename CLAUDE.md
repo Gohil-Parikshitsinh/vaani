@@ -1,22 +1,36 @@
 # Vaani
-Offline voice assistant for Windows (Python 3.12). Two planned modes in one app:
-1. Assistant mode (built): wake word "hey jarvis" -> record command -> faster-whisper (CPU, int8)
-   -> rule-based intent parser (English/Hindi/Gujarati) -> allowlisted actions.
-2. Dictation mode (NOT built): hold a hotkey, speak, LLM (Ollama) cleans the text, type it into
-   the active app. Shares the same audio capture and Whisper code.
+Offline, on-device voice dictation app (Wispr Flow-style) for Windows, plus a voice-command mode.
+English / Hindi / Gujarati. Python 3.12 backend; Tauri + React desktop shell planned.
+
+## Direction
+Primary goal: dictation. Hold a global hotkey, speak, get clean text typed into the active app.
+Voice-command mode (wake word, open apps, maths, Q&A) already exists and stays as the second mode.
+Target architecture and parameters: docs/README_v1_release_draft.md (design targets, not facts).
+
+## Workflow
+- Development happens online in Claude Code on branch `dev`. The owner pulls `dev` on his Windows PC and tests.
+- Mic, hotkeys, window focus and typing into other apps CANNOT be tested in the online sandbox. Write headless
+  logic (VAD segmenter, post-processing, dictionary, protocol, benchmark) so it is unit-testable with synthetic
+  or recorded audio and fake servers, and list what the owner must test live after each change.
+- Small commits with clear messages. Never push to `main` directly; the owner merges after testing.
+- Keep README.md honest: it must describe only what exists. Never add latency/WER numbers that were not measured.
 
 ## Layout
-vaani/vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, speak.py, apps.py, config.py
-tests/test_intent.py, diagnose.py (mic + wake score check)
+vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py
+tests/: test_intent.py, test_chat.py   diagnose.py (mic + wake score check)   docs/ (target design)
+
+## Status
+Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
+system commands, spoken Q&A via Ollama, Hindi/Gujarati commands.
+Next: dictation mode -> LLM post-processing with guardrails -> SQLite dictionary -> voice edit commands
+-> FastAPI/WebSocket backend -> Tauri/React app -> benchmark (real WER and latency).
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.
   Maths uses ast with a whitelist (calc.py). Keep it that way.
 - Run on CPU (device="cpu"); CUDA libs are not installed.
 - Settings come from environment variables in config.py. VAANI_DRY_RUN=1 prints instead of acting.
-- Run tests: python tests/test_intent.py. Add a test for every new command.
+- Run tests: python tests/test_intent.py and python tests/test_chat.py. Add tests for every new behavior.
 - Machine: i7-1185G7, 24 GB RAM, Windows. Whisper "small" int8 is the default.
 - Resume claims (latency, WER) must come from real measurements, never guesses.
-
-## Next
-Dictation mode, then Tauri/React tray UI, then measure latency and word error rate.
+- No new dependencies without saying so in the commit message and requirements.txt.
