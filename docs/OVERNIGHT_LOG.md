@@ -340,3 +340,49 @@ side) and need no further action.
   is fine is itself worth noting, since the thresholds are unmeasured); running the command
   again afterward should print "Nothing to record" for everything already captured.
 - Push: see the "P4B: benchmark recorder" commit itself for the push result.
+
+## P4C: benchmark metrics (WER/CER)
+- [x] `benchmark/metrics.py`, `tests/test_benchmark_metrics.py`: done, +38 tests (750 total
+  unittest tests passing, 10 skipped -- same 10 as baseline, no new skips), `python
+  tests/test_intent.py` OK. Stdlib-only (no `jiwer`, no numpy, no new dependency); no import
+  from `vaani.dictation`/`vaani.desktop` or any other `benchmark/` module.
+- `normalize_for_scoring()`: NFC; Devanagari (U+0966-096F) and Gujarati (U+0AE6-0AEF) digits
+  mapped to ASCII 0-9 (both ranges confirmed category Nd, in zero-to-nine order, directly
+  against `unicodedata` before writing the mapping); `.lower()` (no-op on Devanagari/
+  Gujarati); punctuation stripped by Unicode general category (`P*`), which covers the
+  Devanagari danda `।`/double danda `॥` (both category Po, confirmed, no special-casing
+  needed) without touching combining marks (category Mn/Mc) -- confirmed the matras that
+  would be wrongly eaten by a `\w`/`\W`-style regex (the same failure mode as the `_b()`
+  lesson from P3B) are untouched; whitespace collapsed; an 8-entry documented
+  `SPELLING_VARIANTS` dict (British/American English pairs + "ok"->"okay") applied last,
+  word by word, optional via `apply_variants=False`.
+- `wer()`/`cer()`: own from-scratch Levenshtein DP (`_edit_counts()`), substitution/
+  deletion/insertion cost 1 each, returning an `EditResult(substitutions, deletions,
+  insertions, ref_length)` with `.errors`/`.rate` properties. `wer()` tokenizes on
+  whitespace after normalization (never a `\b`-regex); `cer()` iterates normalized Unicode
+  code points (spaces included as characters), so Devanagari/Gujarati combining marks are
+  each their own character position, exactly as in the text -- never dropped, never
+  double-counted (hand-verified with `है`/`हे` and `कैसे`/`कैसी` test cases).
+  `aggregate(results)` sums substitutions/deletions/insertions/ref_length across clips, so
+  its `.rate` is automatically sum-of-errors/sum-of-ref-length, never the mean of per-clip
+  rates; `corpus_wer()`/`corpus_cer()` wrap `wer()`/`cer()` + `aggregate()` over a list of
+  (ref, hyp) pairs. `latency_stats()` (p50/p90/p95/max, nearest-rank percentile) and
+  `real_time_factor()` complete the module.
+- Decisions recorded in docs/DECISIONS.md (4 entries): punctuation-by-category vs.
+  `\w`-regex; WER/CER substitution/deletion/insertion breakdown is implementation-defined
+  on ties (only the total error count/rate is uniquely forced -- proven by hand during this
+  part, not assumed) while the backtrace's specific tie-breaking convention is documented;
+  `EditResult.rate` on a zero-length reference (`0.0` if also zero errors, else `inf`); the
+  8-entry spelling-variant list and why it stays small.
+- Risks/open questions for 4D: `wer()`/`cer()` take plain strings and do their own
+  normalization internally -- 4D's runner should pass raw reference/hypothesis text straight
+  through, not pre-normalize it itself (double-normalizing is harmless but redundant).
+  `EditResult`/`LatencyStats` are plain frozen dataclasses with no `to_dict()`/JSON helper;
+  4D's CSV/JSON writer will need its own serialization (e.g. `dataclasses.asdict()`) -- not
+  provided here since the part file scoped this module to pure metrics only.
+  `latency_stats()`/`real_time_factor()` raise `ValueError` on empty input / non-positive
+  audio duration rather than returning a placeholder -- 4D should decide per-clip whether to
+  skip or fail loudly on a zero-duration clip. The spelling-variant list and percentile
+  method (nearest-rank, not interpolated) are both judgment calls per docs/DECISIONS.md and
+  may be worth revisiting once the owner has real transcripts/latency numbers to look at.
+- Push: see the "P4C: benchmark metrics (WER/CER)" commit itself for the push result.

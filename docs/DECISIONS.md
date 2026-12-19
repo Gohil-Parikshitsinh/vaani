@@ -287,3 +287,78 @@ Why safest/simplest to change later: both live as named module-level constants
 at the top of `benchmark/record.py`, each also exposed as a keyword default on its function,
 so the owner can retune or override them per-call after recording a few real clips, without
 touching call sites.
+
+## 2026-12-19 -- P4C: punctuation stripped by Unicode category, not a `\w`/`\W` regex
+`benchmark/metrics.py`'s `normalize_for_scoring()` removes characters whose
+`unicodedata.category(ch)` starts with `"P"` (Po/Pd/Ps/Pe/Pc/Pi/Pf), one code point at
+a time, instead of a regex like `re.sub(r"[^\w\s]", "", text)`.
+Alternative considered, rejected: a `\w`-whitelist regex -- rejected because Python's
+`\w` follows Unicode alphanumeric status and excludes category Mn/Mc (combining
+marks); Devanagari/Gujarati vowel signs (matras) and the anusvara/candrabindu/virama
+are exactly that category and are the last part of extremely common words (बजे, है,
+એટલે, ...) -- the same `\b`-on-Devanagari/Gujarati failure mode already documented for
+`vaani/dictation/cleaner.py`'s `_b()` helper (see docs/OVERNIGHT_LOG.md's P3B entry) and
+for `vaani/commands/interpret.py`. A `\w`-based stripper would silently delete those
+marks from both reference and hypothesis before scoring, corrupting the comparison.
+Category-based stripping keeps every letter and mark and only removes real
+punctuation, which includes the Devanagari danda `।` (U+0964) and double danda `॥`
+(U+0965) with no special-casing needed -- both are already Unicode category Po,
+confirmed directly against `unicodedata` before writing the code.
+Why safest/simplest to change later: the whole rule is one list-comprehension helper,
+`_strip_punctuation()`, that only reads `unicodedata.category()`; extending or
+narrowing what counts as "punctuation" for scoring later is a one-line category-set
+change there, not a regex rewrite.
+
+## 2026-12-19 -- P4C: corpus-level WER/CER breakdown ties are implementation-defined
+`_edit_counts()`'s backtrace prefers a diagonal move (match, or substitution when the
+words/characters differ) over a deletion, and a deletion over an insertion, whenever
+two or more moves reach the same minimal DP cost. For reference/hypothesis sequences
+of EQUAL length there is always an equal-cost all-substitution reading available (any
+deletion+insertion pair can be replaced by two substitutions at the same total cost),
+so for equal-length inputs the substitutions/deletions/insertions split this module
+reports is one of possibly several equally-valid optimal alignments, not a uniquely
+forced answer -- only the total error count (and therefore the rate) is guaranteed
+unique, which is also all that WER/CER as a *number* ever claims to be.
+Alternative considered, rejected: trying to special-case the backtrace to "prefer"
+some other tie-breaking order (e.g. deletions before substitutions) -- rejected
+because no tie-breaking convention makes the per-category split meaningful when
+multiple optimal alignments exist; sclite/Kaldi-style WER tools have the exact same
+property for the same mathematical reason, and the module docstring and
+`tests/test_benchmark_metrics.py`'s `test_mixed_errors_total_cost_hand_verified` say
+so explicitly instead of asserting a specific split as if it were uniquely correct.
+Why safest/simplest to change later: `_edit_counts()` is one pure function; a future
+need for a specific different tie-breaking convention (e.g. to match a particular
+external tool's reported breakdown on ambiguous cases) only means reordering its
+`elif` chain, with no change to `wer()`/`cer()`/`aggregate()`'s public contract (total
+errors and rate are unaffected by backtrace tie-breaking either way).
+
+## 2026-12-19 -- P4C: `EditResult.rate` on an empty (zero-length) reference
+`EditResult.rate` returns `0.0` when `ref_length == 0` and there are also no errors
+(both reference and hypothesis normalize to nothing), else `float("inf")` (a
+hypothesis exists against a reference with nothing to compare it to -- errors divided
+by zero reference units is mathematically undefined, and `inf` surfaces that instead
+of silently returning `0.0`, which would hide a real problem with a benchmark clip
+whose reference text normalized away to nothing).
+Alternative considered, rejected: raising `ValueError` for any zero-length reference --
+rejected as too strict for 4D's runner, which should be able to score a whole corpus
+(via `aggregate()`/`corpus_wer()`/`corpus_cer()`) even if one clip's reference happens
+to normalize to an empty string, without a single bad clip crashing the whole run;
+`float("inf")` still makes a per-clip problem visible in a report rather than hiding it.
+Why safest/simplest to change later: the rule lives entirely in `EditResult.rate`'s
+property getter; a stricter or different convention later does not change
+`substitutions`/`deletions`/`insertions`/`ref_length`, which are already always correct.
+
+## 2026-12-19 -- P4C: spelling-variant list kept to 8 documented entries
+`SPELLING_VARIANTS` (British/American English spelling pairs, plus "ok"->"okay") is a
+small, fixed, hand-picked dict applied only inside `normalize_for_scoring()` for
+scoring, never to real dictation output. The part file asked for "a small set of
+common spelling variants you document explicitly", without naming which ones.
+Alternative considered, rejected: a larger/open-ended British-vs-American spelling
+list (there are hundreds of such pairs) or deriving variants automatically from some
+external wordlist -- rejected as exactly the "kitchen sink" the spec warned against,
+and as a new-dependency risk (no such wordlist is in requirements.txt); 8 entries
+covering the most common cases a benchmark sentence or Whisper transcript is likely to
+actually produce is enough to be useful without inviting silent false "correctness".
+Why safest/simplest to change later: `SPELLING_VARIANTS` is one small, exported,
+module-level dict; 4D/4E or the owner can add entries (or pass
+`apply_variants=False` to disable the whole mapping) without touching `wer()`/`cer()`.
