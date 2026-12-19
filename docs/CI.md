@@ -27,8 +27,16 @@ GitHub Actions workflow: `.github/workflows/ci.yml`. Runs on every push and pull
   (15 Windows, 10 Linux) as a second line of defense against any future test that hangs instead of failing
   fast — a run that hits the cap is marked failed/cancelled rather than running for GitHub's full default
   (several hours), so it shows up quickly instead of silently burning Actions minutes.
-- A future **`desktop-app-windows`** job (added by Phase 6) will build the Tauri app on `windows-latest` and
-  upload the installer as an artifact; a commented placeholder marks where it goes.
+- **`desktop-app-windows`** (`windows-latest`, added by Phase 6, real since 6D): typechecks, lints and unit-
+  tests the React frontend (`npm run typecheck`/`lint`/`test`), then builds the Tauri app
+  (`npm run tauri build`) and uploads the installer/app bundle as an artifact. Since Phase 7C, it first
+  installs Python 3.12 + `requirements.txt` + `requirements-build.txt` and runs
+  `packaging/build_backend.ps1` + `packaging/place_sidecar.ps1` to PyInstaller-build the real
+  `vaani-backend` sidecar and place it where `tauri.conf.json`'s `externalBin`/`resources` entries expect it
+  — without this step the Tauri build step itself would hard-fail (`tauri-build`'s build script requires
+  those files to exist on disk for the runner's target triple), so this is the one place the whole
+  packaging pipeline (see `packaging/build_all.ps1` and its own docstring) gets exercised for real, on the
+  real target platform.
 
 ## How to read results
 

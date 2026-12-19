@@ -4,3 +4,8 @@ __pycache__/
 .claude/worktrees/
 benchmark/data/
 benchmark/results/
+
+# Phase 7C: packaging/build_backend.ps1's PyInstaller output (dist/ + build/ + the
+# auto-written .spec file) -- regenerated on demand, never committed.
+packaging/dist/
+packaging/*.spec

@@ -52,6 +52,11 @@ tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inje
   test_commands_transform.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py, live_audio.py,
   live_selection.py, live_commands.py (owner-run live checks for the desktop layer and voice commands)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
+packaging/: build_backend.ps1 (PyInstaller one-folder build of vaani/server/__main__.py ->
+  vaani-backend(.exe)), place_sidecar.ps1 (copies that output to where desktop-app/src-tauri/
+  tauri.conf.json's externalBin/resources expect it), build_all.ps1 (build -> place -> npm run
+  tauri build). requirements-build.txt (pyinstaller, build-only). Whisper models are not bundled
+  (downloaded to the user's cache on first run).
 .github/workflows/ci.yml (Windows + Linux CI)   requirements-dev.txt (test-only deps)   docs/CI.md,
 docs/OVERNIGHT_LOG.md, docs/DECISIONS.md (overnight autonomous run: progress log and judgment calls)
 benchmark/: __init__.py (load_sentences), sentences.jsonl (100 EN/HI/GU/mixed reference sentences),

@@ -111,6 +111,32 @@ jobs:
         with:
           workspaces: desktop-app/src-tauri -> target
 
+      # Phase 7C: a Python toolchain is needed on this job only to PyInstaller-build the
+      # `vaani-backend` sidecar before `npm run tauri build` runs -- `tauri-build`'s build
+      # script hard-fails cargo's build if `tauri.conf.json`'s `externalBin`/`resources`
+      # entries don't already exist on disk for this runner's target triple (see
+      # packaging/build_all.ps1's own docstring). Same Python version as the
+      # `python-windows`/`python-linux` jobs above, for consistency (no reason to differ).
+      - name: Set up Python 3.12 (for the backend sidecar build)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install backend + build dependencies
+        working-directory: .
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-build.txt
+
+      - name: Build backend sidecar (PyInstaller)
+        working-directory: .
+        run: .\packaging\build_backend.ps1
+
+      - name: Place sidecar binary/resources for Tauri bundling
+        working-directory: .
+        run: .\packaging\place_sidecar.ps1
+
       - name: Install frontend dependencies
         run: npm ci
 

@@ -1495,3 +1495,55 @@ gets neither). Ran a real `python -m vaani serve --no-engine --debug --log-text`
 subprocess, grabbed its live per-launch bearer token from `session.json`, and grepped it
 against the actual log file the process was writing to -- zero matches. No new
 dependency; nothing outside `vaani/`, `tests/`, and one `README.md` sentence touched.
+
+## 7C: packaging -- done
+New `requirements-build.txt` (`pyinstaller==6.22.3`, pinned after checking what's
+current/stable), `packaging/build_backend.ps1` (one-folder, not one-file -- a one-file
+build re-extracts its whole payload on every launch, both slow and hard to debug --
+PyInstaller build of `vaani/server/__main__.py` into `vaani-backend(.exe)`, named exactly
+as `desktop-app/src-tauri/src/sidecar.rs`'s existing `packaged_sidecar_path()` already
+expects), `packaging/place_sidecar.ps1` (copies the output to where Tauri's
+`externalBin`/`resources` conventions expect it, factored out so CI and a local
+`build_all.ps1` run share one implementation), `packaging/build_all.ps1` (build -> place
+-> `npm run tauri build`). `tauri.conf.json` now sets `bundle.externalBin` (the exe) and
+`bundle.resources` (the one-folder build's `_internal/` companion directory `externalBin`
+alone can't carry, since it only supports a single file) -- this combination's exact
+on-disk placement next to the installed exe is this part's own flagged, NOT-yet-verified
+assumption (couldn't reach Tauri's own docs site from this sandbox to confirm); the next
+real Windows CI run is what actually confirms `sidecar.rs`'s supervisor can find it.
+A real (Linux-mode) PyInstaller build was actually attempted and succeeded in this
+sandbox, surfacing a FOURTH hidden dependency the task spec didn't name:
+`vaani/dictation/vad.py`'s `find_silero_model()` locates `openwakeword`'s bundled VAD
+ONNX file via `importlib.util.find_spec()` without ever importing the package, so
+PyInstaller's static analysis misses it entirely and the frozen build raised
+`FileNotFoundError` until `--collect-all openwakeword` was added (found by actually
+running the frozen build, not just reading the source). `onnxruntime`/`sounddevice`
+needed no extra flags (`pyinstaller-hooks-contrib` already ships working hooks for both,
+confirmed by reading their source); `ctranslate2`/`faster_whisper` needed `--collect-all`/
+`--collect-data` respectively. A real `vaani-backend --no-engine` frozen build answered
+`/health`/`/status` over a real socket; a separate smoke-test build exercised all four
+hidden dependencies directly inside the frozen binary. Output: one-folder, exe 18MB +
+`_internal/` 423MB, ~20-30s build time.
+**The externalBin-needs-the-file-to-exist ordering problem**: read `tauri-build`'s actual
+installed source (not guessed) to confirm BOTH `externalBin` and `resources` entries
+hard-fail `cargo check`/`build` if their target doesn't exist on disk for the current
+triple -- but an *existing, empty* directory does not error. Resolved by committing a
+tiny Linux-placeholder stub binary (this sandbox's own Rust host triple) plus an empty
+`_internal/.gitkeep`, so `cargo check`/`test` pass here with no PyInstaller run required
+first; no Windows placeholder was committed, since the extended `desktop-app-windows` CI
+job now always runs the real PyInstaller build + placement before any `cargo`/`tauri
+build` command on that runner.
+CI: `desktop-app-windows` now sets up Python 3.12 (matching the other two jobs),
+installs `requirements.txt` + `requirements-build.txt`, and runs the real build+place
+scripts before `npm run tauri build` -- so the installer artifact that job already
+uploads should, for the first time, contain a real sidecar (pending that run's own
+result). Whisper model-size note (`~500 MB`, Systran/faster-whisper-small's `model.bin`)
+sourced from public mirror file listings, not invented, since `huggingface.co` itself
+wasn't reachable from this sandbox; explicitly no download-TIME number given, since none
+was measured.
+Verified independently by the orchestrator: `cargo check`/`cargo test` (19/19) pass in
+`desktop-app/src-tauri` with the new `tauri.conf.json` wiring (forced a real recompile,
+not a cache hit); frontend `npm run typecheck`/`lint`/`test` (90)/`build` all pass
+unchanged; full Python suite 1042 tests pass unchanged; CI YAML parses (3 jobs); the
+committed binary placeholders are genuinely tiny (691 bytes + an empty dir), not
+accidentally real build output.

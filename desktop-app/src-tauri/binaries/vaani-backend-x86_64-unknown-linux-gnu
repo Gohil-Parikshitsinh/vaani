@@ -1,0 +1,10 @@
+#!/bin/sh
+# NOT a real sidecar binary -- a placeholder checked into git purely so `cargo check`/
+# `cargo build` succeed in a Linux dev sandbox without requiring a PyInstaller run first
+# (tauri-build's build script requires the file `externalBin` names to exist on disk for
+# the CURRENT target triple, even just to typecheck -- see binaries/README.md and
+# sidecar.rs's own doc comments). The real Windows sidecar is produced by
+# packaging/build_backend.ps1 and is never this file; this one is never spawned by the
+# app (SidecarManager only resolves a release-mode packaged path on Windows).
+echo "vaani-backend placeholder: not a real build; run packaging/build_backend.ps1" >&2
+exit 1

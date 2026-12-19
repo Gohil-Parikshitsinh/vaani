@@ -1245,3 +1245,36 @@ surface, and a global exception hook are all additive and don't change any exist
 public behavior; a genuine privacy bug was found during this work (`_safe_emit`'s `%r`
 event repr leaking transcript text into an ungated log path) and fixed at its exact
 source rather than papered over.
+
+## 2026-12-19 -- P7C: one-folder PyInstaller build, externalBin + resources, Linux-only placeholder
+- **One-folder (`--onedir`), not one-file, PyInstaller build** -- a one-file build
+  re-extracts its entire payload into a temp directory on every single launch, both slow
+  to start (dictation's whole point is a fast, responsive hotkey flow) and hard to debug;
+  the task spec itself explicitly allows one-folder.
+- **`--collect-all` used for `ctranslate2`/`openwakeword` rather than a narrower
+  `--collect-data`/`--collect-binaries`** -- these are exactly the well-known PyInstaller
+  pain-point packages (native, dlopen'd libraries and/or `importlib.util.find_spec()`-only
+  discovery that static analysis misses); correctness over a minimal flag set, especially
+  since a narrower flag was tried first for `openwakeword` and demonstrably failed.
+- **`tauri.conf.json`'s `externalBin` (the exe) combined with a separate `bundle.
+  resources` entry (the one-folder build's `_internal/` companion directory)**, since
+  `externalBin` only supports a single file, not a directory. This exact combination's
+  on-disk placement (whether `_internal/` really lands next to the installed exe) is
+  explicitly flagged as NOT independently verified -- Tauri's own docs site wasn't
+  reachable from this sandbox to confirm it beyond reading `tauri-build`'s installed
+  source and its own doc comments. The next real Windows CI run is what actually confirms
+  this, not an assumption carried forward as fact.
+- **A Linux-only placeholder binary committed** (this sandbox's own Rust host triple,
+  a tiny stub, plus an empty `_internal/.gitkeep`) so `cargo check`/`test` work in this
+  Linux sandbox without requiring a PyInstaller run first -- found by reading
+  `tauri-build`'s actual source that both `externalBin` and `resources` hard-fail if
+  their target is missing on disk for the current triple, but an *existing, empty*
+  directory does not error. No Windows placeholder was committed, since the
+  `desktop-app-windows` CI job now always runs the real PyInstaller build before any
+  `cargo`/`tauri build` step on that runner, making a Windows placeholder dead weight.
+Why safest/simplest to change later: every choice here is either a well-documented
+PyInstaller convention (onedir, `--collect-all` for known-hard packages) or an explicitly
+flagged, easy-to-revisit unknown (the resources-directory placement) rather than a
+silent assumption; the Linux placeholder is scoped to exactly the one platform that
+needs it to keep local `cargo check` working, with no effect on what the real Windows
+build actually ships.
