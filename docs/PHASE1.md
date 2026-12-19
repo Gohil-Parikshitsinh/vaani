@@ -166,15 +166,67 @@ openWakeWord; fuzzy matching uses the standard library. 1B now imports onnxrunti
   fallback is fine), ending with "median llm_ms: N" and "fallbacks: k / 12" -- not a traceback. This number is
   what tunes the 1.5s default timeout (not changed by 1F itself).
 
-## 1G Pipeline and file CLI (S-M) , needs everything
-`pipeline.py`, `__main__` entry
-- `DictationSession`: frames -> segmenter -> streaming transcriber -> on release: join text -> rule cleaner ->
-  LLM post-processor -> dictionary match/learn -> `Result` with timings. Emits events (`speaking`, `partial`,
-  `final`) that the later WebSocket server will forward unchanged.
-- `python -m vaani.dictation file.wav [--lang hi] [--profile casual]`: runs a recorded file through the whole
-  pipeline, as if a hotkey had been held for its length, and prints raw text, final text and per-stage timings.
-- Tests: end to end with fake VAD/transcriber/LLM; one real run on a generated WAV to check wiring.
-- Owner can already try this on his PC with WAV files recorded on his phone, before Phase 2 adds the hotkey.
+## 1G Pipeline and file CLI (S-M) , needs everything -- done
+`pipeline.py`, `audio_io.py`, `__main__.py`
+- `DictationSession`: one long-lived `Segmenter` + one long-lived `StreamingTranscriber`, reused across every
+  `begin()`/`feed()`/`end()`/`cancel()` utterance. `end()`: flush -> submit -> `streaming.finish()` -> rule
+  cleaner + LLM post-processor (`PostProcessor.process`) -> dictionary `record_use`/`learn` (only when the
+  final text is non-empty) -> `Result` with `timings_ms` = `Tracer.report()` plus `stt_wait_ms`/`total_stt_ms`/
+  `llm_ms` (when present). Emits `SpeakingEvent`/`PartialEvent`/`FinalEvent`/`ErrorEvent` via an `on_event`
+  callback; a raising callback is caught and logged, never propagated. `profile` resolution: an explicit
+  `profile=` always wins; left unset, `app` (if given) picks it via `profile_for_app`, else neutral.
+  `begin()`/`feed()`/`end()`/`cancel()` are guarded by one lock so a `cancel()` from another thread is safe.
+  Any unexpected exception during `end()` (beyond the failures 1E/1F already absorb) yields an `ErrorEvent` and
+  an empty, `path=NONE` `Result` with `fallback_reason="error: <type>"`, leaving the session active=False and
+  reusable; programming errors (`begin()` twice, `feed()`/`end()` before `begin()`) still raise
+  `DictationError`.
+- `build_session()`: the real factory (`SileroVAD` if `find_silero_model()` works else `EnergyVAD`,
+  `WhisperTranscriber`, `OllamaLLM` only if enabled and `available()`, `Dictionary`, optional warmup). All
+  heavy imports (`faster_whisper`, `onnxruntime`, the Ollama client) stay inside this function, so
+  `import vaani.dictation` still pulls in none of them.
+- `audio_io.read_wav()`: stdlib `wave` only -- downmixes any channel count, converts 8/16/24/32-bit integer PCM
+  to int16, linearly resamples to 16 kHz (logged), and raises a clear `ValueError` ("convert to 16-bit PCM
+  WAV") for anything else (MP3, IEEE-float WAV, a non-WAV file). Moved out of `tests/live_transcribe.py`
+  (which now imports it) instead of keeping two copies.
+- `python -m vaani.dictation file.wav [--lang hi] [--profile casual] [--app EXE] [--no-llm] [--model small]
+  [--llm-model NAME] [--llm-timeout S] [--realtime] [--json]`: builds a session with `build_session` (CLI
+  options override `DictationConfig` via `dataclasses.replace` for `--llm-timeout`; the rest are
+  `build_session`/`begin()` arguments), warms up, feeds the file frame by frame inside one `begin()`/`end()`.
+  Prints each partial as it arrives, then raw/final text, language, path, fallback reason and a timing table;
+  `--json` prints `Result.to_dict()` only (no partials/notes, so it stays valid JSON). `--realtime` paces
+  frames at 32 ms each (sleep is an injectable parameter for tests); without it, a note says latency figures
+  are not representative. Exit codes: 0 success, 2 bad input (unreadable/unsupported WAV), 1 unexpected error.
+  `--help` and merely importing the module never import `faster_whisper`/`onnxruntime`/`sounddevice`.
+- Cleaner fix (owned by 1G, bug from the owner's note that dictated questions always ended in "."): a sentence
+  with no spoken/typed final punctuation now ends with "?" instead of "." when it starts with a question word
+  (English `what/when/.../has`; Hindi `क्या/.../कितने`; romanized `kya/.../kitna`; Gujarati `શું/.../કેટલા`).
+  Sentence-initial only and sentence-level (only the last, unpunctuated sentence is ever affected); punctuation
+  the user actually spoke or typed is never overridden. Accepted limitation: Hindi/Gujarati often put the
+  question word mid-sentence ("तुम कब आओगे", "તમે કાલે ક્યારે આવશો"), which this conservative rule does not
+  catch -- the LLM path (1F) already handles those. One pre-existing golden case
+  (`en_casing_sentence_start`: "hello there. how are you") now correctly ends "?" instead of "." under the new
+  rule (updated, documented at that row) -- "how" is sentence-initial, a question word, and no final
+  punctuation was spoken, so this is the rule working as specified, not a regression.
+- Tests: `test_dictation_pipeline.py` (18, fakes-based: event order/Result fields, transcriber reuse across
+  utterances, profile from `app` vs. explicit, LLM fallback reason, no-LLM RULES path, dictionary
+  replacements/record_use/learn-once, cancel mid-utterance, state errors, close idempotence, a raising
+  `on_event`, an unexpected postprocessing exception, silence-only utterance); `test_dictation_cli.py` (13:
+  `read_wav` bit depths/resampling/downmixing/error messages, `--help` importing no heavy deps, `main()`
+  end-to-end against a fake-backed session for text/JSON output, `--realtime` pacing, exit codes); 8 new
+  cleaner golden cases.
+- Deviations: the "event order" pipeline test checks `SpeakingEvent(True)` first, `FinalEvent` last, and the
+  expected `PartialEvent` somewhere before it, rather than asserting partials always precede
+  `SpeakingEvent(False)` globally -- by construction, `Segmenter.flush()`/`push()` fire `speaking=False`
+  *before* the closed segment is even submitted to the streaming transcriber, so for a single segment
+  "partial before its own close" is not just untested but structurally impossible with 1B/1E as built; forced
+  splits (which don't toggle `speaking`) are the one case where a partial truly can precede a `False`. `close()`
+  closes the streaming worker and the dictionary even when the dictionary was supplied by the caller (not
+  created by `build_session`), per spec, not just one `build_session` owns.
+- Owner's live checks: `python -m vaani.dictation clip.wav --lang hi --realtime` (and again with `--no-llm`)
+  on a real recorded clip. Success looks like: a VAD/model-load line, a warmup time, each partial as it's
+  transcribed, then raw text, final text, language, path (`llm`/`rules`/`verbatim`/`none`), fallback reason
+  (`None` on the happy path) and a timing table -- not a traceback. With `--no-llm`, path should read `rules`
+  and `llm_ms` should be absent from the timings. Compare the two runs' final text and timings.
 
 ## Done when
 All tests pass; `python -m vaani.dictation` works on a WAV; no new dependencies; CLAUDE.md status updated.
@@ -184,8 +236,4 @@ All tests pass; `python -m vaani.dictation` works on a WAV; no new dependencies;
   (all fell back to the rule cleaner, which produced clean output). Real LLM latency still unmeasured: rerun with
   `--timeout 30` for llama3.2:3b and llama3.2:1b, then set the default timeout/model from those numbers and
   consider a shorter prompt (fewer few-shot pairs) for CPU.
-- Cleaner bug: dictated questions end with "." instead of "?" ("What time is the meeting tomorrow.",
-  "તમે કાલે ક્યારે આવશો."). Add "?" when a sentence starts with a question word (en what/when/where/who/why/how/
-  is/are/do/does/can/could/will/would/should; hi क्या/कब/कहाँ/कौन/क्यों/कैसे, romanized kya/kab/kahan/kaun/kyun/
-  kaise; gu શું/ક્યારે/ક્યાં/કોણ/કેમ/કેવી રીતે), conservatively, with golden tests. Fix together with 1G.
 - `live_transcribe.py` on real voice clips: not run yet.

@@ -349,11 +349,52 @@ def _apply_casing(text: str) -> str:
 
 _END_PUNCT = (".", "?", "!", "।")
 
+# Sentence-initial question words that earn a spoken-but-unpunctuated utterance a "?"
+# instead of the default ".". Conservative and sentence-initial only: Hindi and Gujarati
+# often put the question word mid-sentence ("तुम कब आओगे", "તમે કાલે ક્યારે આવશો"), and
+# catching those would need real parsing -- the LLM path (1F) handles those instead. This
+# never overrides punctuation the user actually spoke or already typed (see
+# _add_final_punctuation below: only the unpunctuated tail of the text is ever touched).
+_EN_QUESTION_WORDS = [
+    "what", "when", "where", "who", "whom", "whose", "why", "how", "which",
+    "is", "are", "am", "was", "were", "do", "does", "did",
+    "can", "could", "will", "would", "should", "shall", "may", "have", "has",
+]
+_HI_QUESTION_WORDS = ["क्या", "कब", "कहाँ", "कहां", "कौन", "क्यों", "कैसे", "कितना", "कितने"]
+_HI_ROMAN_QUESTION_WORDS = ["kya", "kab", "kahan", "kaun", "kyun", "kyon", "kaise", "kitna"]
+_GU_QUESTION_WORDS = ["શું", "ક્યારે", "ક્યાં", "કોણ", "કેમ", "કેવી", "કેટલું", "કેટલા"]
+
+_ALL_QUESTION_WORDS = sorted(
+    {*_EN_QUESTION_WORDS, *_HI_QUESTION_WORDS, *_HI_ROMAN_QUESTION_WORDS, *_GU_QUESTION_WORDS},
+    key=len,
+    reverse=True,
+)
+_QUESTION_START_RE = re.compile(
+    r"^(?:" + "|".join(re.escape(w) for w in _ALL_QUESTION_WORDS) + r")" + _RIGHT_BOUND,
+    re.IGNORECASE,
+)
+_SENTENCE_END_CHAR_RE = re.compile(r"[.?!।]")
+
+
+def _last_sentence(text: str) -> str:
+    """The text after the last existing sentence-ending punctuation (or all of it, if
+    none yet) -- the only part of `text` _add_final_punctuation may still punctuate."""
+    matches = list(_SENTENCE_END_CHAR_RE.finditer(text))
+    if not matches:
+        return text
+    return text[matches[-1].end() :]
+
+
+def _starts_with_question_word(sentence: str) -> bool:
+    return bool(_QUESTION_START_RE.match(sentence.lstrip()))
+
 
 def _add_final_punctuation(text: str, language: str | None, hindi_danda: bool, script: str) -> str:
     stripped = text.rstrip()
     if not stripped or stripped.endswith(_END_PUNCT):
         return stripped
+    if _starts_with_question_word(_last_sentence(stripped)):
+        return stripped + "?"
     if hindi_danda and language == "hi" and script == "devanagari":
         return stripped + "।"
     return stripped + "."

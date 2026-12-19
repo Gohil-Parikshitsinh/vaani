@@ -31,7 +31,11 @@ GOLDEN_TABLE: list[tuple[str, str, dict, str]] = [
         {},
         "Wait here, I will be back.",
     ),
-    ("en_casing_sentence_start", "hello there. how are you", {}, "Hello there. How are you."),
+    # NOTE (1G question-mark fix): this used to expect a trailing "." -- "how" is a
+    # sentence-initial question word per the new rule and no final punctuation was
+    # spoken, so it now correctly gets "?" (see the dedicated 1G question-mark cases
+    # below for the full set of new golden cases this phase adds).
+    ("en_casing_sentence_start", "hello there. how are you", {}, "Hello there. How are you?"),
     ("en_standalone_i", "i am going home", {}, "I am going home."),
     ("en_url_preserved", "visit https://example.com/path for info", {}, "Visit https://example.com/path for info."),
     ("en_email_preserved", "email me at jane.doe@example.com please", {}, "Email me at jane.doe@example.com please."),
@@ -99,6 +103,29 @@ GOLDEN_TABLE: list[tuple[str, str, dict, str]] = [
     ("gu_keep_real_na", "ના, મને તે ગમતું નથી", {}, "ના, મને તે ગમતું નથી."),
     ("gu_url_preserved", "example.com પર જુઓ", {}, "example.com પર જુઓ."),
     ("gu_email_preserved", "મને test@example.com પર ઈમેલ કરો", {}, "મને test@example.com પર ઈમેલ કરો."),
+    # ---- 1G question-mark fix: sentence-initial question word -> "?" --------
+    (
+        "en_question_word_initial",
+        "what time is the meeting tomorrow",
+        {},
+        "What time is the meeting tomorrow?",
+    ),
+    # Accepted limitation: Hindi/Gujarati often put the question word mid-sentence,
+    # which this conservative (sentence-initial only) rule does not catch -- the LLM
+    # path (1F) handles those instead.
+    ("hi_question_word_not_initial_stays_statement", "तुम कब आओगे", {}, "तुम कब आओगे."),
+    ("hi_question_word_initial", "क्या तुम कल आओगे", {}, "क्या तुम कल आओगे?"),
+    ("gu_question_word_not_initial_stays_statement", "તમે કાલે ક્યારે આવશો", {}, "તમે કાલે ક્યારે આવશો."),
+    ("gu_question_word_initial", "ક્યારે આવશો", {}, "ક્યારે આવશો?"),
+    (
+        "en_question_word_initial_with_filler",
+        "how to fix this, i mean the bug",
+        {},
+        "How to fix this, I mean the bug?",
+    ),
+    # Spoken/typed full stop is never overridden, even though the first sentence
+    # starts with a question word ("is").
+    ("en_spoken_full_stop_kept_over_question_word", "is it done. send it", {}, "Is it done. Send it."),
 ]
 
 

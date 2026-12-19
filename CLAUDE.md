@@ -21,22 +21,26 @@ vaani/dictation/: types.py, interfaces.py, config.py, timing.py (1A contracts); 
   segmenter.py (Segmenter), cleaner.py (clean, detect_script), phonetic.py (phonetic_key, similarity),
   dictionary.py (Dictionary, SQLite-backed); whisper_backend.py (WhisperTranscriber), streaming.py
   (StreamingTranscriber, UtteranceTranscript), ollama_client.py (OllamaLLM), profiles.py (PROFILES,
-  profile_for_app), postprocess.py (PostProcessor, CleanupOutcome)
+  profile_for_app), postprocess.py (PostProcessor, CleanupOutcome), pipeline.py (DictationSession,
+  build_session), audio_io.py (read_wav), __main__.py (`python -m vaani.dictation` file CLI)
 tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictation_vad.py,
   test_dictation_segmenter.py, test_dictation_cleaner.py, test_dictation_phonetic.py,
   test_dictation_dictionary.py, test_dictation_whisper_backend.py, test_dictation_streaming.py,
   test_dictation_ollama.py, test_dictation_profiles.py, test_dictation_postprocess.py,
-  fakes.py (dictation test fakes), live_transcribe.py, live_postprocess.py (owner-run live checks)
+  test_dictation_pipeline.py, test_dictation_cli.py, fakes.py (dictation test fakes), live_transcribe.py,
+  live_postprocess.py (owner-run live checks)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
-system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1F done: dictation contracts/config/
+system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1G done: dictation contracts/config/
 tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching, streaming
-Whisper transcriber, Ollama LLM post-processor with guardrails/fallback.
-Next: 1G (pipeline + file CLI) joins everything; see docs/PLAN.md and docs/PHASE1.md. Owner: run
+Whisper transcriber, Ollama LLM post-processor with guardrails/fallback, and the `DictationSession` pipeline +
+file CLI joining all of it (`python -m vaani.dictation clip.wav`).
+Next: Phase 2 (hotkey + injector; see docs/PLAN.md). Owner: run `python -m vaani.dictation clip.wav --lang hi
+--realtime` (with and without `--no-llm`) on a real recorded clip and report what it prints; also run
 `tests/live_postprocess.py` with Ollama running and report median llm_ms + fallback count (tunes the 1.5s
-timeout default); optionally `tests/live_transcribe.py` on a WAV file. Update this status after each phase.
+timeout default) if not already done. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.
