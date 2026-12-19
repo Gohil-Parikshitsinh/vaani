@@ -158,10 +158,17 @@ def chord_subsumes(entailed: Chord, source: Chord) -> bool:
 
 
 def chords_overlap(a: Chord, b: Chord) -> bool:
-    """True if `a` and `b` cannot be told apart by physical key state alone: pressing one
-    chord's keys would always also satisfy the other (in either direction), e.g. "ctrl+win"
-    and "ctrl+shift+win", or "alt" and "right_alt". Identical chords also overlap (trivially
-    subsume each other)."""
+    """True if `a` and `b` cannot be configured as two independent hotkeys: either one chord's
+    keys always also satisfy the other (subsumption, e.g. "ctrl+win" and "ctrl+shift+win", or
+    "alt" and "right_alt" -- identical chords also overlap, trivially subsuming each other), or
+    they simply share a required key (e.g. "ctrl+win" and "ctrl+alt" both require some form of
+    Ctrl). Sharing a key is rejected even without subsumption: holding all of both chords' keys
+    at once satisfies both simultaneously, and which one's PRESS actually fires first then
+    depends on incidental press order and MultiChordHotkeyRouter's internal (unspecified to the
+    user) iteration order over its chords -- an ambiguity a hotkey configuration must not have,
+    not just a subsumption relationship."""
+    if a.all_vks & b.all_vks:
+        return True
     return chord_subsumes(a, b) or chord_subsumes(b, a)
 
 

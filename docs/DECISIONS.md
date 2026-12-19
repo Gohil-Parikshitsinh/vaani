@@ -180,3 +180,37 @@ Why safest/simplest to change later: `DictationApp(..., commands_enabled=False, 
 plain constructor flag; wiring a real "don't even register this chord" option into
 `WindowsHotkeyListener` later (if ever wanted, e.g. to free up the key for some other
 shortcut) is additive and does not change this part's files.
+
+## 2026-12-19 -- P3 independent review: chord overlap rule broadened to "shares a key", not just subsumption
+The reviewer found `ctrl+win`/`ctrl+alt` pass `validate_hotkey_chords` with no error despite
+sharing Ctrl, because the original rule only checked subsumption (one chord's keys always
+entailing the other's). Decision: `chords_overlap` now also rejects any pair whose `all_vks`
+intersect at all, on top of the existing subsumption check.
+Alternative considered: leave subsumption-only and instead make `MultiChordHotkeyRouter`'s
+tie-break (today: whichever chord's `ChordStateMachine` is checked first in dict order)
+explicit and documented, so a shared-key config is allowed but deterministic -- rejected
+because the practical use case for Phase 3 has exactly two named chords with no reason to
+ever share a key, and a startup-time rejection is strictly safer than a documented-but-still-
+surprising runtime race the user would have to understand.
+Why safest/simplest to change later: the broadened check is a single boolean OR added to one
+pure function (`chords_overlap`), fully covered by the existing test suite's pattern; narrowing
+it back (if a future design genuinely needs two chords to share a key, with an explicit
+priority rule) only touches that one function and its tests.
+
+## 2026-12-19 -- P3 independent review: gate WindowsSelectionLiveClipboardTests behind VAANI_TEST_SELECTION
+While checking this phase's CI run, two consecutive Windows jobs hung indefinitely. Diagnosis:
+`WindowsSelectionLiveClipboardTests` (3C) sends a real `SendInput` Ctrl+C; on an unattended
+Windows runner, the console hosting the test process can itself have keyboard focus, and
+Windows' console host can interpret that Ctrl+C as a break/interrupt, leaving the job waiting
+on an interactive "Terminate batch job (Y/N)?" prompt that never gets answered.
+Decision: gate the whole class behind `VAANI_TEST_SELECTION=1` (never set by CI), on top of
+its existing Windows-only `skipUnless`, matching the established pattern for
+`VAANI_TEST_MIC`/`VAANI_TEST_WHISPER` real-hardware tests -- plus `timeout-minutes` on both CI
+jobs as an independent safety net against any future hang of this general shape.
+Alternative considered: try to make the synthetic Ctrl+C "CI-safe" (e.g. temporarily disabling
+console Ctrl+C handling via `SetConsoleCtrlHandler`) -- rejected as more code, more risk, and
+still only a guess at the exact mechanism without a real Windows machine to verify it against;
+gating the test is simple, certain to stop the hang, and the test still exists for the owner
+to run by hand on a real machine.
+Why safest/simplest to change later: one `skipUnless` line plus an explanatory docstring;
+un-gating it (e.g. once someone verifies a console-safe way to run it) is a one-line revert.

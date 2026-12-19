@@ -3,8 +3,10 @@ checks for the real clipboard round-trip, following the split used by
 tests/test_desktop_inject.py."""
 from __future__ import annotations
 
+import os
 import sys
 import unittest
+import unittest.mock
 
 from vaani.desktop.selection import DEFAULT_POLL_INTERVAL_S, WindowsSelection, wait_until
 from vaani.desktop.settings import DesktopSettings
@@ -114,7 +116,24 @@ class CopySelectionNonWindowsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == "win32", "real clipboard/keyboard access only works on Windows")
+@unittest.skipUnless(
+    os.environ.get("VAANI_TEST_SELECTION") == "1",
+    "set VAANI_TEST_SELECTION=1 to send a real synthetic Ctrl+C (see module docstring below "
+    "for why this must never run unattended in CI)",
+)
 class WindowsSelectionLiveClipboardTests(unittest.TestCase):
+    """DANGEROUS TO RUN UNATTENDED: this sends a real SendInput Ctrl+C keypress. Whatever
+    window currently has keyboard focus receives it -- on an interactive machine that's
+    whatever the user was last using, which is the point (this is exactly what
+    copy_selection() does for real); but on an unattended CI runner, if the console/terminal
+    hosting the test process itself has focus, Windows' console host can interpret a Ctrl+C
+    keypress as a break/interrupt signal, which can leave the job hung waiting on an
+    interactive prompt ("Terminate batch job (Y/N)?") that will never be answered -- observed
+    live on GitHub's windows-latest runners during this phase's own CI run, which is why this
+    class is gated behind an explicit VAANI_TEST_SELECTION=1 opt-in on top of the usual
+    Windows-only skip, never run by `ci.yml`. Run it locally on a real Windows machine, with a
+    normal foreground window (not this test's own console) holding focus, if you need to
+    verify this by hand."""
     def test_copy_selection_timeout_leaves_clipboard_restored(self) -> None:
         # CI (and any run without a real selected-text window in the foreground) has nothing
         # for the synthetic Ctrl+C to copy, so the clipboard sequence number should never
@@ -143,6 +162,48 @@ class WindowsSelectionLiveClipboardTests(unittest.TestCase):
         finally:
             _user32().CloseClipboard()
         self.assertEqual(readback, marker)
+
+
+class RestoreClipboardSequenceGuardTests(unittest.TestCase):
+    """Pure (mocked Win32) coverage of the sequence-number guard, runnable on any platform --
+    regression for a bug where _restore_clipboard() unconditionally overwrote the clipboard
+    even if something else had written to it since _read_and_mark_excluded() last touched it
+    (the same guard WindowsInjector._paste() already applies before its own restore)."""
+
+    def _selection_with_mocked_injector(self) -> WindowsSelection:
+        selection = WindowsSelection(DesktopSettings())
+        selection._injector = unittest.mock.Mock()
+        selection._injector._open_clipboard.return_value = True
+        return selection
+
+    def test_restores_when_sequence_number_unchanged(self) -> None:
+        selection = self._selection_with_mocked_injector()
+        with unittest.mock.patch("vaani.desktop.selection._user32") as user32:
+            user32.return_value.GetClipboardSequenceNumber.return_value = 42
+            selection._restore_clipboard("original text", our_seq=42)
+        selection._injector._set_clipboard_unicode_locked.assert_called_once_with("original text")
+
+    def test_skips_restore_when_something_else_wrote_in_between(self) -> None:
+        selection = self._selection_with_mocked_injector()
+        with unittest.mock.patch("vaani.desktop.selection._user32") as user32:
+            user32.return_value.GetClipboardSequenceNumber.return_value = 43  # changed since our_seq
+            selection._restore_clipboard("original text", our_seq=42)
+        selection._injector._set_clipboard_unicode_locked.assert_not_called()
+
+    def test_restores_unconditionally_when_sequence_unknown(self) -> None:
+        # our_seq=None means _read_and_mark_excluded() never got to read one (e.g. it could
+        # not open the clipboard at all) -- best effort: fall back to the old unconditional
+        # restore rather than never restoring.
+        selection = self._selection_with_mocked_injector()
+        with unittest.mock.patch("vaani.desktop.selection._user32") as user32:
+            user32.return_value.GetClipboardSequenceNumber.return_value = 99
+            selection._restore_clipboard("original text", our_seq=None)
+        selection._injector._set_clipboard_unicode_locked.assert_called_once_with("original text")
+
+    def test_no_backup_is_a_no_op(self) -> None:
+        selection = self._selection_with_mocked_injector()
+        selection._restore_clipboard(None, our_seq=42)
+        selection._injector._open_clipboard.assert_not_called()
 
 
 if __name__ == "__main__":

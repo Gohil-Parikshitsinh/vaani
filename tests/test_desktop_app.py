@@ -522,6 +522,38 @@ class CommandChordFullCycleTests(unittest.TestCase):
         self.assertEqual(harness.injector.calls, [])  # never pasted
         self.assertTrue(harness.has_log_containing("bad_json"))
 
+    def test_unexpected_transform_exception_does_not_crash_the_app(self) -> None:
+        # Regression: CommandTransformer.apply() only catches LLMTimeout/LLMError; a truly
+        # unexpected exception (e.g. a malformed Ollama response slipping past json.loads in
+        # a way the guardrails didn't anticipate) must not propagate out of
+        # _on_command_release() -- that would kill the whole app's run() loop, not just this
+        # one command. DictationApp must log it, beep an error, leave the selection untouched,
+        # and stay usable for the next press.
+        command_llm = FakeLLM([RuntimeError("boom: malformed response")])
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["some text", "more text"]),
+            command_transformer=CommandTransformer(command_llm, timeout_s=5),
+            transcriber_script=("make this formal", "make this formal"),
+            frames=_frames(len(_speech_vad_script())),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("unexpected command error")))
+            begin_calls_after_crash = harness.session.begin_calls
+
+            # The app is still alive and usable: a second command cycle starts normally
+            # (proves _state was reset to IDLE, not left stuck in COMMAND_CAPTURING).
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.session.begin_calls > begin_calls_after_crash))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.injector.calls, [])  # never pasted
+
     def test_cancel_during_instruction_capture_leaves_selection_untouched(self) -> None:
         harness = _AppHarness(
             self,

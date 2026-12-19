@@ -197,3 +197,52 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
   instruction, release) has not been run live yet.
 - Phase 3 (3A-3D) is now fully done. Push: see the "P3D: app integration (Phase 3 complete)"
   commit for the push result.
+
+## P3 independent review (per the master's QUALITY step) and fixes
+A fresh subagent that had not written any of Phase 3's code reviewed the full diff
+(`e49eaf2..8d9ff63`), re-ran the tests, and reported 3 concrete defects (not style nits) --
+all 3 fixed here, each with a regression test, 641 unittest tests now passing (was 633), 10
+skipped (unchanged):
+1. **Unhandled `UnicodeDecodeError` could crash the whole app.** `OllamaLLM._send()`
+   (`vaani/dictation/ollama_client.py`) only caught `json.JSONDecodeError` around
+   `json.loads(raw)`, but a response truncated mid multi-byte UTF-8 character (routine risk
+   here -- command/dictation text is often Devanagari/Gujarati) makes `json.loads()` raise
+   `UnicodeDecodeError` directly, which is a `ValueError` but not caught by that `except`. It
+   would propagate through `CommandTransformer.apply()` (which only catches `LLMError`/
+   `LLMTimeout`) into `DictationApp._on_command_release()`, which had no guard around the
+   `apply()` call either (unlike every other call in that method) -- all the way up to
+   `run()`'s top-level loop, killing the whole dictate+command app over one bad command
+   response. Fixed at both layers: `ollama_client.py` now also catches `UnicodeDecodeError`;
+   `_on_command_release()` now wraps `apply()` in a defensive `try/except Exception`, matching
+   the resilience the dictate-chord path and `DictationSession.end()` already have.
+2. **`WindowsSelection._restore_clipboard()` was missing the sequence-number guard
+   `WindowsInjector._paste()` already established.** It unconditionally overwrote the
+   clipboard with the pre-selection backup, so a write from another app (or Windows' own
+   Win+V clipboard-history reader) landing in the narrow window between
+   `_read_and_mark_excluded()`'s close and `_restore_clipboard()`'s open would be silently
+   discarded. Fixed by threading a `GetClipboardSequenceNumber()` snapshot through
+   (`_read_and_mark_excluded` now returns `(text, our_seq)`) and only restoring when the
+   sequence number still matches, exactly like `_paste()`'s own restore step.
+3. **Chord overlap validation (3A) only caught subsumption, not "shares a key without
+   subsuming."** `ctrl+win` + `ctrl+alt` share Ctrl but neither subsumes the other, so
+   `validate_hotkey_chords` let that pair through with no error -- yet holding all three keys
+   satisfies both chords at once, and which one's PRESS actually fires is an undocumented,
+   untested race on `MultiChordHotkeyRouter`'s internal dict-iteration order. `chords_overlap`
+   now also rejects any pair that shares a required virtual-key code (`a.all_vks & b.all_vks`),
+   a strict superset of the existing subsumption check (subsumption always implies a shared
+   key, so no prior case stops being rejected).
+
+Separately, while checking the CI run for 3C/3D, two consecutive Windows CI jobs hung
+indefinitely (`gh run view` showed "Run unit tests" still in progress after 20+ minutes, no
+log available) -- canceled both and diagnosed: `WindowsSelectionLiveClipboardTests` (3C) sends
+a **real synthetic Ctrl+C via SendInput**. On an unattended Windows runner the console hosting
+the test process itself can have keyboard focus, and Windows' console host can interpret a
+Ctrl+C keypress as a break/interrupt, which can leave the job waiting on an interactive
+"Terminate batch job (Y/N)?" prompt that never gets answered -- a real, reproducible CI hazard
+distinct from the 3 defects above. Fixed: this test class is now also gated behind an explicit
+`VAANI_TEST_SELECTION=1` opt-in (CI never sets it), matching the existing
+`VAANI_TEST_MIC`/`VAANI_TEST_WHISPER` pattern for real-hardware/real-input tests, with the
+reasoning in its own docstring. Also added `timeout-minutes` (15 Windows, 10 Linux) to both CI
+jobs as a second line of defense against any future hang.
+CI status: both canceled runs were on now-superseded commits; the fix commit's own CI run
+should be checked next (see the following commit for the result).

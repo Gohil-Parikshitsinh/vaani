@@ -298,7 +298,9 @@ class ChordStateMachineConstructionTests(unittest.TestCase):
 
 
 class ChordOverlapTests(unittest.TestCase):
-    """3A: validation that two configured chords are not a subset of one another."""
+    """3A: validation that two configured chords are not a subset of one another, and (fixed
+    after an independent review of Phase 3) that they do not merely share a required key
+    either, since that is ambiguous/racy even without subsumption."""
 
     def test_ctrl_win_and_ctrl_shift_win_overlap(self) -> None:
         # The spec's own example: ctrl+shift+win always also satisfies ctrl+win.
@@ -322,6 +324,19 @@ class ChordOverlapTests(unittest.TestCase):
     def test_unrelated_multi_group_chords_do_not_overlap(self) -> None:
         self.assertFalse(chords_overlap(parse_chord("ctrl+shift+a"), parse_chord("alt+win+b")))
 
+    def test_sharing_a_key_without_subsumption_overlaps(self) -> None:
+        # Regression (found by independent review): ctrl+win and ctrl+alt share "ctrl" but
+        # neither subsumes the other (chord_subsumes is False both ways), so the old
+        # subsumption-only check let this ambiguous pair through validate_hotkey_chords with
+        # no error. Holding Ctrl+Win+Alt together satisfies both chords at once; which one's
+        # PRESS actually fires depends on incidental key order and the router's internal,
+        # user-invisible iteration order -- exactly the race the overlap check exists to
+        # reject before the app ever starts listening.
+        a, b = parse_chord("ctrl+win"), parse_chord("ctrl+alt")
+        self.assertFalse(chord_subsumes(a, b))
+        self.assertFalse(chord_subsumes(b, a))
+        self.assertTrue(chords_overlap(a, b))
+
 
 class ValidateHotkeyChordsTests(unittest.TestCase):
     def test_defaults_are_valid_and_named(self) -> None:
@@ -342,6 +357,11 @@ class ValidateHotkeyChordsTests(unittest.TestCase):
         chords = validate_hotkey_chords(DesktopSettings(hotkey="f9", command_hotkey="f10"))
         self.assertEqual(chords[DICTATE_CHORD_NAME].spec, "f9")
         self.assertEqual(chords[COMMAND_CHORD_NAME].spec, "f10")
+
+    def test_shared_key_without_subsumption_also_raises(self) -> None:
+        settings = DesktopSettings(hotkey="ctrl+win", command_hotkey="ctrl+alt")
+        with self.assertRaises(HotkeyError):
+            validate_hotkey_chords(settings)
 
 
 class MultiChordHotkeyRouterTests(unittest.TestCase):

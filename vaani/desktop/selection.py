@@ -145,8 +145,8 @@ class WindowsSelection:
         if not changed:
             return None
 
-        copied = self._read_and_mark_excluded()
-        self._restore_clipboard(backup)
+        copied, our_seq = self._read_and_mark_excluded()
+        self._restore_clipboard(backup, our_seq)
         return copied
 
     # -- internals ------------------------------------------------------------
@@ -161,29 +161,40 @@ class WindowsSelection:
             ]
         )
 
-    def _read_and_mark_excluded(self) -> str | None:
+    def _read_and_mark_excluded(self) -> tuple[str | None, int | None]:
         """Read whatever the target app just copied, and -- in the same open/close clipboard
         session, so we stay the clipboard's owner -- re-set that same text with the
         exclude-from-history format added, exactly as `WindowsInjector._paste` does for its
         own temporary paste content. This is only ever a few hundred milliseconds before
-        `_restore_clipboard` overwrites it with the user's original clipboard text."""
+        `_restore_clipboard` overwrites it with the user's original clipboard text.
+
+        Returns `(copied_text, sequence_number)`: the sequence number is read last, while the
+        clipboard is still ours, so `_restore_clipboard` can detect (via
+        `GetClipboardSequenceNumber`) whether anything else wrote to the clipboard in the gap
+        between this call and the restore -- same guard `WindowsInjector._paste` already uses
+        -- and skip the restore rather than clobbering that other write."""
         if not self._injector._open_clipboard():
-            return None
+            return None, None
         try:
             copied = self._injector._read_clipboard_unicode_locked()
             if copied is not None and self._settings.exclude_from_clipboard_history:
                 self._injector._set_clipboard_unicode_locked(copied)
                 self._injector._mark_exclude_from_history_locked()
+            our_seq = _user32().GetClipboardSequenceNumber()
         finally:
             _user32().CloseClipboard()
-        return copied
+        return copied, our_seq
 
-    def _restore_clipboard(self, backup: str | None) -> None:
+    def _restore_clipboard(self, backup: str | None, our_seq: int | None) -> None:
         if backup is None:
             return
         if not self._injector._open_clipboard():
             return
         try:
-            self._injector._set_clipboard_unicode_locked(backup)
+            # Only restore if the clipboard still holds exactly what we last left it with --
+            # if something else (another app, Windows' own Win+V history reader, the user)
+            # wrote to it in the meantime, that write must not be silently discarded.
+            if our_seq is None or _user32().GetClipboardSequenceNumber() == our_seq:
+                self._injector._set_clipboard_unicode_locked(backup)
         finally:
             _user32().CloseClipboard()

@@ -114,5 +114,9 @@ class OllamaLLM:
             raise LLMError(f"ollama unreachable: {e}") from e
         try:
             return json.loads(raw)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            # UnicodeDecodeError (e.g. a response truncated mid multi-byte UTF-8 character --
+            # routine here, since dictated/command text is often Devanagari/Gujarati) is a
+            # ValueError like JSONDecodeError, but json.loads() raises it directly rather than
+            # wrapping it, so it must be caught explicitly or it would propagate uncaught.
             raise LLMError(f"ollama returned invalid JSON: {e}") from e

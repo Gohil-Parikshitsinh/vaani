@@ -11,6 +11,7 @@ jobs:
   python-windows:
     name: Python tests (Windows)
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +50,7 @@ jobs:
   python-linux:
     name: Python tests (Linux, fast sanity)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 

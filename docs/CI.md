@@ -19,6 +19,14 @@ GitHub Actions workflow: `.github/workflows/ci.yml`. Runs on every push and pull
 - No model downloads happen in CI. Tests that need a real Whisper, Silero or microphone/Ollama are gated
   behind explicit opt-in environment variables (`VAANI_TEST_WHISPER=1`, `VAANI_TEST_MIC=1`) that CI never
   sets, so they stay skipped — the workflow never pays for or waits on a model download.
+- Likewise, `tests/test_desktop_selection.py`'s real-clipboard test is gated behind `VAANI_TEST_SELECTION=1`
+  (never set by CI) on top of its Windows-only skip, for a sharper reason than "slow": it sends a real
+  synthetic Ctrl+C via `SendInput`, which on an unattended Windows runner can be caught by the console
+  hosting the test process itself and interpreted as a break/interrupt — observed live as a CI job hanging
+  indefinitely (see the Phase 3 entry in docs/OVERNIGHT_LOG.md). Both jobs also carry a `timeout-minutes` cap
+  (15 Windows, 10 Linux) as a second line of defense against any future test that hangs instead of failing
+  fast — a run that hits the cap is marked failed/cancelled rather than running for GitHub's full default
+  (several hours), so it shows up quickly instead of silently burning Actions minutes.
 - A future **`desktop-app-windows`** job (added by Phase 6) will build the Tauri app on `windows-latest` and
   upload the installer as an artifact; a commented placeholder marks where it goes.
 

@@ -498,7 +498,21 @@ class DictationApp:
 
         app = self._current_app
         t_transform = self._clock()
-        transform_result = self._command_transformer.apply(command, ctx.selected_text)
+        try:
+            transform_result = self._command_transformer.apply(command, ctx.selected_text)
+        except Exception as exc:  # pragma: no cover (defensive) - apply() is documented to
+            # return TransformResult(ok=False, ...) for every expected failure (bad JSON,
+            # chatter, length/entity/script guardrails, LLM errors); this only catches a truly
+            # unexpected one (e.g. a malformed response slipping past json.loads in a way the
+            # guardrails didn't anticipate) so it can never take down the whole app the way an
+            # uncaught exception reaching run()'s top-level loop would.
+            transform_ms = (self._clock() - t_transform) * 1000.0
+            self._log(f"unexpected command error: {exc}")
+            self._beeper.error()
+            self._state = _State.IDLE
+            self._current_app = None
+            self._note_utterance_outcome(audio_error=audio_error)
+            return
         transform_ms = (self._clock() - t_transform) * 1000.0
 
         paste_ms = 0.0

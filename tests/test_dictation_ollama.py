@@ -33,6 +33,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _respond(self, status, payload):
         if payload == "__raw_malformed__":
             data = b"not json at all"
+        elif payload == "__raw_truncated_utf8__":
+            data = b"\xc3"  # a lone UTF-8 continuation-expecting byte with no continuation
         else:
             data = json.dumps(payload).encode()
         self.send_response(status)
@@ -74,6 +76,12 @@ def _chat_404():
 def _chat_malformed_json():
     def responder(body):
         return 200, "__raw_malformed__"
+    return responder
+
+
+def _chat_truncated_utf8():
+    def responder(body):
+        return 200, "__raw_truncated_utf8__"
     return responder
 
 
@@ -180,6 +188,21 @@ class CompleteTests(unittest.TestCase):
 
     def test_malformed_json_raises_llm_error(self) -> None:
         server = _start_server(_chat_malformed_json())
+        try:
+            llm = OllamaLLM("test-model", url=f"http://127.0.0.1:{server.server_port}")
+            with self.assertRaises(LLMError) as ctx:
+                llm.complete([{"role": "user", "content": "hi"}], schema=_SCHEMA, timeout_s=2.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertNotIsInstance(ctx.exception, LLMTimeout)
+
+    def test_truncated_utf8_response_raises_llm_error(self) -> None:
+        # A response body cut off mid multi-byte UTF-8 character (plausible here, since
+        # dictated/command text is routinely Devanagari/Gujarati) makes json.loads() raise
+        # UnicodeDecodeError directly rather than JSONDecodeError -- regression test for a
+        # bug where that slipped past the except clause and crashed the caller.
+        server = _start_server(_chat_truncated_utf8())
         try:
             llm = OllamaLLM("test-model", url=f"http://127.0.0.1:{server.server_port}")
             with self.assertRaises(LLMError) as ctx:
