@@ -169,15 +169,33 @@ All of it is unit-tested (`npm test`: 90 passed; `cargo test`: 19 passed) and ty
 clippy/fmt all pass on Linux; NOTHING has been run on a real Windows machine yet -- no tray, no overlay,
 no packaged build, no autostart -- that is what the new `desktop-app-windows` CI job and the owner's own
 machine are for. See docs/OVERNIGHT_LOG.md's "Phase 6" sections for the full build-and-review history.
-Next: P7 polish, then FINISH -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining live
-checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text (paste path), admin windows;
-Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full hotkey-driven command flow
-(select text, hold the command hotkey, speak an instruction) in a real app; Phase 4's full record -> run
--> report cycle on the owner's own machine (see docs/BENCHMARK.md); Phase 5's owner check: `python -m
-vaani serve`, then open `http://127.0.0.1:<port>/health` in a browser (see docs/API.md); Phase 6's owner
-check (two levels, see desktop-app/README.md): quick (`cd desktop-app; npm install; npm run tauri dev`,
-or browser mode with no Rust) and full (packaged build via `npm run tauri build`, tray/overlay/autostart
-exercised live). Update this status after each phase.
+Phase 7 (polish and packaging, 7A-7E) done: 7A LLM speed policy (startup probe disables LLM clean-up for
+dictation if a test call is slower than `llm_timeout_s`, `llm_fewshot`/`llm_min_words` tunables) in
+`vaani/dictation/`; 7B logging (`vaani/logging_setup.py`: rotating file under `%LOCALAPPDATA%\Vaani\logs`,
+global `threading.excepthook`, two independent privacy gates so transcript text only ever reaches the log
+at DEBUG and only with `--log-text` also set) and friendly error messages (`vaani/friendly_errors.py`) for
+`python -m vaani dictate`/`serve`; 7C packaging (`packaging/`: PyInstaller build of the backend sidecar,
+wired into `desktop-app/src-tauri/tauri.conf.json`'s `externalBin`/`resources` and the
+`desktop-app-windows` CI job); 7D `docs/WAKE_WORD.md` (custom wake-word training guide, research-sourced,
+not attempted); 7E this file, `README.md`, `docs/PLAN.md`, `docs/MORNING.md`. Independent review of 7A-7C
+found and fixed one real Windows-only bug (`test_server_cli.MainWiringTests` leaking an open log-file
+handle, breaking that test's own temp-directory cleanup on Windows -- found via a real CI run, not
+reasoning) and one packaging-safety gap (`.gitignore` not protecting the committed Linux sidecar
+placeholder from an accidental overwrite-and-commit); see `docs/OVERNIGHT_LOG.md`'s Phase 7 sections and
+`docs/DECISIONS.md`'s matching P7 entries for the full history, including robustness gaps found and
+deliberately left unfixed (named, not silently dropped).
+The overnight autonomous run (branch `overnight`) is now complete: all 7 phases built, reviewed, and
+CI-green. See `docs/MORNING.md` for the owner's hand-off (what to check first, in what order, and how to
+merge `overnight` into `dev` once satisfied). Remaining live checks (not urgent, all pre-existing from
+earlier phases, listed here for continuity -- `docs/MORNING.md` has the owner-facing version of this same
+list): Phase 2's Hindi/Gujarati dictation quality, long text (paste path), admin windows; Phase 3's
+`tests/live_selection.py`, `tests/live_commands.py`, and the full hotkey-driven command flow (select text,
+hold the command hotkey, speak an instruction) in a real app; Phase 4's full record -> run -> report cycle
+on the owner's own machine (see docs/BENCHMARK.md); Phase 5's owner check: `python -m vaani serve`, then
+open `http://127.0.0.1:<port>/health` in a browser (see docs/API.md); Phase 6's owner check (two levels,
+see desktop-app/README.md): quick (`cd desktop-app; npm install; npm run tauri dev`, or browser mode with
+no Rust) and full (packaged build via `npm run tauri build`, tray/overlay/autostart exercised live); Phase
+7's owner check: `--debug`/`--log-text` on a real run, and training a real "Hey Vaani" model if desired.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

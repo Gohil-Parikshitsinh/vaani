@@ -1,5 +1,10 @@
 # Vaani build plan
 
+**Status: all phases below (1-7) are built and unit-tested.** See `docs/OVERNIGHT_LOG.md` for the
+phase-by-phase build/review log of the overnight run (Phases 0, 3-7) and `docs/MORNING.md` for the owner's
+hand-off -- what still needs a live check, in what order. This file is kept as the original design
+rationale/decision record; the "Phase N" headings below are historical plan, not a live status board.
+
 Goal: a Wispr Flow-style, fully on-device dictation app (English / Hindi / Gujarati) with a voice-command mode.
 Target design and parameters: docs/README_v1_release_draft.md (design targets, not facts).
 Phase 1 breakdown: docs/PHASE1.md. Phase 2 breakdown: docs/PHASE2.md (branch `phase2`).
