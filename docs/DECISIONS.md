@@ -83,3 +83,54 @@ is instructed via the system prompt to actually produce romanized Hindi; the gua
 Why safest/simplest to change later: the mapping lives in one dict, `_TARGET_SCRIPT` in
 `vaani/commands/transform.py`; a future heuristic (or a second LLM-judged check) only needs to change
 how that one entry is validated.
+
+## 2026-12-19 -- P3C: reusing inject.py's helpers via instance access, not a new public API
+The part file says to reuse `inject.py`'s modifier-release wait and clipboard/exclude-from-history
+plumbing "via import, not copy-paste", but forbids editing `inject.py` itself, and none of that logic
+was already factored into standalone module-level functions -- `_wait_for_modifiers_released`,
+`_open_clipboard`, `_read_clipboard_unicode_locked`, `_set_clipboard_unicode_locked` and
+`_mark_exclude_from_history_locked` are private instance methods of `WindowsInjector`. Decision:
+construct a private `WindowsInjector` inside `WindowsSelection` and call those methods on it directly
+(`self._injector._open_clipboard()` etc.), the same pattern `tests/test_desktop_inject.py`'s own
+`WindowsClipboardTests` already uses (`injector._open_clipboard()`,
+`from vaani.desktop.inject import _user32`). This avoids duplicating any GetAsyncKeyState/clipboard
+ctypes logic at the cost of reaching across a module's "private" naming convention.
+Alternatives considered: copy-pasting the polling/clipboard logic into `selection.py` -- rejected,
+directly contrary to the part file's explicit instruction; editing `inject.py` to promote these to a
+public helper class/functions -- rejected because the task's own file list forbids touching
+`inject.py` and the existing test file already treats the private-method pattern as acceptable, so
+the smaller, zero-shared-file-risk option was chosen.
+Why safest/simplest to change later: if `inject.py` is ever refactored to expose a public
+`ModifierGuard`/clipboard-helper class, `selection.py` only needs to swap what
+`WindowsSelection.__init__` constructs; the call sites (`self._injector.<method>()`) stay the same
+shape.
+
+## 2026-12-19 -- P3C: "exclude from history" applies to our own re-write of the copied text
+`SetClipboardData`'s exclude-from-clipboard-history marker can only be attached by whoever currently
+owns the clipboard (i.e. is between `OpenClipboard`+`EmptyClipboard` and `CloseClipboard`); the text
+a Ctrl+C copy puts there is written by the target app's own clipboard-owning transaction, which has
+already closed by the time `copy_selection()` notices the sequence number changed, so there is no
+way to retroactively tag *that* transaction as excluded. Decision: read the copied text, then
+immediately re-write that same text ourselves (our own `_set_clipboard_unicode_locked` +
+`_mark_exclude_from_history_locked` call, our own clipboard-owning transaction) before overwriting it
+a moment later with the restored original -- this is "the exclude-from-history format on our
+temporary Ctrl+C content" the part file asks for, applied the only way Win32 permits.
+Alternative considered: skip the exclude marker for the copied text entirely (only use it, as
+inject.py already does, for paste's temporary content) -- rejected as a smaller reading of the spec
+than intended; the part file names this step explicitly for selection capture.
+Why safest/simplest to change later: isolated in one private method,
+`WindowsSelection._read_and_mark_excluded`; removing the extra write-back (reverting to "just read,
+don't re-mark") is a one-method change if an owner test shows it causes a visible clipboard flicker.
+
+## 2026-12-19 -- P3C: modifiers still held after the wait -> treated as "nothing captured"
+`copy_selection()` returns `None` (its documented "nothing selected" result) rather than raising
+when `WindowsInjector._wait_for_modifiers_released()` times out, instead of adding a new exception
+type. The spec's return type is `str | None` with no error path named, and 3D (app integration)
+already treats `None` as "selection too long/empty -> error beep, log 'select text first', do not
+record" -- the same safe handling applies whether the cause is truly no selection or an unreleased
+modifier key, and failing to send Ctrl+C at all is strictly safer than sending it while a modifier is
+still down (which could fire an unrelated shortcut in the foreground app).
+Why safest/simplest to change later: a single early `return None` in `copy_selection`; a future
+caller that needs to distinguish the two cases can have `copy_selection` grow an optional
+out-parameter or a richer result type without changing today's call sites, which only check
+`is None`.

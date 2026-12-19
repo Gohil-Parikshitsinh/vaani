@@ -99,3 +99,35 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
   want to judge whether the LLM honors it closely enough in practice. No new dependencies.
 - Push: see the "P3B: command interpreter" commit itself for the push result (this log entry is written
   and committed before the push step runs).
+
+## P3C: selection capture (Windows)
+- [x] `vaani/desktop/selection.py`, `tests/test_desktop_selection.py`, `tests/live_selection.py`:
+  done, +12 tests (622 total unittest tests passing, 10 skipped -- the 9 baseline plus one new
+  Windows-only clipboard-restore test), `python tests/test_intent.py` OK.
+- `WindowsSelection.copy_selection(timeout_s=0.6) -> str | None`: waits for the command
+  hotkey's modifier keys to release, remembers the clipboard text + sequence number, sends
+  Ctrl+C, polls the sequence number (pure `wait_until()`, injected clock/sleep, fully tested
+  on Linux) until it changes or times out (-> None = nothing selected), reads the copied text,
+  marks it excluded from clipboard history, then restores the original clipboard text.
+  Replacing the selection is left to the existing `WindowsInjector` paste path, as specified;
+  `selection.py`'s module docstring documents the focus-change limitation.
+- Reused `vaani.desktop.inject`'s `WindowsInjector._wait_for_modifiers_released`,
+  `_open_clipboard`, `_read_clipboard_unicode_locked`, `_set_clipboard_unicode_locked`,
+  `_mark_exclude_from_history_locked`, plus `KeyEvent`/`_send_events`/`_user32`/
+  `_require_windows`, all by import (no edits to `inject.py`) -- the same private-method-reuse
+  pattern `tests/test_desktop_inject.py`'s own Windows-only tests already use.
+  `vaani/desktop/inject.py` was NOT modified.
+- Decisions recorded in `docs/DECISIONS.md`: reusing inject.py's helpers via instance access
+  (no new public API, inject.py untouched); applying the exclude-from-history marker to our
+  own re-write of the just-copied text (the only way Win32 permits it, since the original
+  Ctrl+C write belongs to the target app's own clipboard transaction); modifiers-still-held
+  treated as "nothing captured" (`None`) rather than a new exception type.
+- Owner live test: `python tests/live_selection.py` (optionally `--delay`/`--timeout`) --
+  select text in a real app, switch focus back during the countdown, confirm the printed text
+  matches the selection (try English/Hindi/Gujarati) and "clipboard restored: yes"; also try
+  it with nothing selected (expect "no selection captured", still restored).
+- Risks/open questions for 3D: `copy_selection()` cannot distinguish "nothing was selected"
+  from "the app ignored Ctrl+C" from "modifiers were still held" -- all three return `None`,
+  which 3D's spec already treats uniformly ("select text first" error beep); the exclude
+  -from-history re-write step adds one extra clipboard open/close cycle (a few ms) that has
+  not been measured live. Push: see the "P3C: selection capture" commit for the push result.
