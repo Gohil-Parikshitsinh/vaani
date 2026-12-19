@@ -893,3 +893,36 @@ visible, not silent. Only the one defect above required a code change.
   the plain `python -m vaani` assistant invocation are unaffected (confirmed by
   `tests/test_server_cli.py`'s `SubprocessCliTests.test_dictate_and_plain_help_are_
   unaffected` and the full existing suite passing unmodified).
+
+## P5D CI failure (Windows-only) and fix
+The push's own CI run surfaced two real, Windows-specific bugs -- exactly the two risks
+5D's own report had flagged as "never exercised on real Windows":
+1. **`_find_available_port`'s probe socket set `SO_REUSEADDR`, which has much looser
+   semantics on Windows than POSIX**: on Linux, `SO_REUSEADDR` mainly allows rebinding a
+   socket still in `TIME_WAIT`, so a `bind()` against an actively-listening port still
+   correctly fails. On Windows, `SO_REUSEADDR` can let `bind()` *succeed* even while
+   another socket is actively listening on that exact port -- so the "is this port busy"
+   probe reported a busy port as free, and `test_picks_a_different_port_when_the_requested
+   _one_is_busy` failed with `chosen == busy_port` on the real Windows CI runner (passed
+   fine on Linux, where this difference doesn't exist). Fixed by removing
+   `SO_REUSEADDR` from the probe socket entirely -- it never listens, so there was never a
+   `TIME_WAIT` reason to set it, on any platform.
+2. **`proc.terminate()` does not deliver a catchable signal on Windows**: the real
+   end-to-end test's cleanup called `proc.terminate()`, which on POSIX sends a real
+   `SIGTERM` (caught by uvicorn's own signal handler for the graceful shutdown this whole
+   feature depends on), but on Windows calls `TerminateProcess()` directly -- an abrupt
+   kill that bypasses Python's `signal` module entirely, so `on_shutdown` (and therefore
+   the session.json cleanup) never ran, failing `test_real_server_end_to_end_..." with
+   "session.json must be removed after a clean shutdown". Confirmed uvicorn's own
+   `HANDLED_SIGNALS` (`vendor/uvicorn/server.py`) explicitly adds `signal.SIGBREAK` on
+   Windows ("Sent by Ctrl+Break") for exactly this reason. Fixed the test: launch the
+   subprocess with `creationflags=CREATE_NEW_PROCESS_GROUP` on Windows (required for
+   `send_signal` to target only the child, not this test process too), and send
+   `signal.CTRL_BREAK_EVENT` instead of calling `.terminate()` there; POSIX behavior
+   (`proc.terminate()`, real `SIGTERM`) is unchanged. This is a test-only fix -- the
+   production `vaani/server/__main__.py` shutdown-hook design itself was already correct,
+   it was simply never exercised by a signal Windows can actually deliver to a Python
+   handler.
+970 tests still pass (no count change -- both fixes are to existing tests/logic, not new
+behavior), 10 skipped, `test_intent.py` OK, confirmed locally before pushing; the real
+proof is the next Windows CI run.

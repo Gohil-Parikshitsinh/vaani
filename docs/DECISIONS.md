@@ -926,3 +926,32 @@ Why safest/simplest to change later: one more list append
 future `uvicorn`/Starlette version exposes a genuine "about to accept connections" hook,
 swapping to it is a one-function change with no effect on `session.json`'s own shape or
 `docs/API.md`'s contract.
+
+## 2026-12-19 -- P5D CI failure: SO_REUSEADDR and SIGTERM both behave differently on Windows
+Windows CI (the real-Windows run this port-picking/shutdown code was never exercised
+against before pushing) failed two tests: `_find_available_port`'s probe socket had
+`SO_REUSEADDR` set, which on Windows can let `bind()` succeed against an actively-listening
+port (unlike POSIX, where it only affects `TIME_WAIT` reuse) -- so a "busy" port was
+reported as free. Separately, the end-to-end shutdown test's `proc.terminate()` calls
+`TerminateProcess()` on Windows (an abrupt kill bypassing Python's `signal` module
+entirely) rather than delivering a real, catchable `SIGTERM` the way it does on POSIX, so
+the graceful-shutdown hook (and its `session.json` cleanup) never ran.
+Decision: remove `SO_REUSEADDR` from the probe socket (it never listens, so there was
+never a reason to set it, on any platform); fix the test, not the production code, for the
+signal issue -- send `signal.CTRL_BREAK_EVENT` (with the child launched under
+`CREATE_NEW_PROCESS_GROUP`) on Windows instead of `.terminate()`, since `uvicorn`'s own
+`HANDLED_SIGNALS` already explicitly adds `signal.SIGBREAK` on Windows for exactly this
+purpose -- the production shutdown-hook design was already correct, it was only ever
+exercised with a signal Windows cannot deliver to a handler.
+Alternative considered for the signal issue: teach `vaani/server/__main__.py` itself to
+also treat `os.kill(pid, SIGTERM)` or process termination specially on Windows -- rejected,
+since there is no portable way for a Python process to intercept `TerminateProcess()`
+being called against it (that is the entire point of `TerminateProcess` as an API), so
+nothing in the production code could fix this; the real, correct "please shut down
+gracefully" signal on Windows is `CTRL_BREAK_EVENT`, which is exactly what the test now
+sends, and what a real process manager / the future Tauri sidecar (Phase 6) should send
+too -- noting this for 6C's sidecar-management design.
+Why safest/simplest to change later: both are narrow, well-understood platform-difference
+fixes (one line removed, one platform branch in a test's cleanup) with a clear mechanism
+(verified against `uvicorn`'s own source, not guessed) rather than a workaround; a future
+uvicorn version's own signal handling is the only thing that could change this further.

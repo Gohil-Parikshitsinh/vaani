@@ -93,8 +93,15 @@ def _find_available_port(preferred: int) -> int:
     without a way to hand the open socket itself to the server makes; a failure there would
     surface as a clear bind error from `uvicorn` itself.
     """
+    # Deliberately NOT setting SO_REUSEADDR here: on POSIX it mainly lets you rebind a
+    # socket still in TIME_WAIT (irrelevant for this short-lived probe, which never
+    # listens), but on Windows SO_REUSEADDR has much looser semantics -- it can let bind()
+    # succeed even while another socket is ACTIVELY LISTENING on the same port, which
+    # would defeat the whole point of this probe (a real Windows CI failure: with
+    # SO_REUSEADDR set, a "busy" port was reported as available because bind() didn't
+    # raise). Without it, bind() correctly raises OSError for an actively-busy port on
+    # every platform this runs on.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((HOST, preferred))
         except OSError:

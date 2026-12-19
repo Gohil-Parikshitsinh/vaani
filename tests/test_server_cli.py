@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -307,6 +308,19 @@ class SubprocessCliTests(unittest.TestCase):
             env["VAANI_HOME"] = tmp
             env["PYTHONPATH"] = _REPO_ROOT
             session_path = Path(tmp) / "session.json"
+            # On POSIX, Popen.terminate() sends a real SIGTERM, which uvicorn's own signal
+            # handler catches for a graceful shutdown. On Windows, Popen.terminate() calls
+            # TerminateProcess() directly -- an abrupt kill that bypasses Python's signal
+            # module entirely, so no handler (graceful or otherwise) ever runs, and
+            # uvicorn does not treat SIGTERM as a real signal there anyway (os.kill(...,
+            # SIGTERM) on Windows is itself just TerminateProcess). Windows' actual
+            # catchable "please shut down" signal is CTRL_BREAK_EVENT (uvicorn's own
+            # HANDLED_SIGNALS adds signal.SIGBREAK specifically for this), which requires
+            # the child to run in its own process group (CREATE_NEW_PROCESS_GROUP) --
+            # otherwise send_signal would also hit this test process itself.
+            extra_kwargs = {}
+            if sys.platform == "win32":
+                extra_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
             with subprocess.Popen(
                 [sys.executable, "-u", "-m", "vaani", "serve", "--port", "0", "--no-engine"],
                 cwd=_REPO_ROOT,
@@ -314,6 +328,7 @@ class SubprocessCliTests(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                **extra_kwargs,
             ) as proc:
                 try:
                     deadline = time.monotonic() + 20.0
@@ -354,7 +369,10 @@ class SubprocessCliTests(unittest.TestCase):
                     )
                     self.assertEqual(status["state"], "stopped")
                 finally:
-                    proc.terminate()
+                    if sys.platform == "win32":
+                        proc.send_signal(signal.CTRL_BREAK_EVENT)
+                    else:
+                        proc.terminate()
                     try:
                         proc.wait(timeout=10)
                     except subprocess.TimeoutExpired:  # pragma: no cover - defensive only
