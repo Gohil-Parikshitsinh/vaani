@@ -1,0 +1,100 @@
+{"id": "en_001", "lang": "en", "text": "Hey, can you send me the report before five o'clock today?", "tags": ["times"]}
+{"id": "en_002", "lang": "en", "text": "My flight lands at nine thirty tomorrow morning, please pick me up.", "tags": ["times"]}
+{"id": "en_003", "lang": "en", "text": "Let's meet at six, no, actually seven, near the coffee shop.", "tags": ["self_correction", "times"]}
+{"id": "en_004", "lang": "en", "text": "Please email the invoice to priya dot sharma at example dot com.", "tags": ["email"]}
+{"id": "en_005", "lang": "en", "text": "Rohan, could you confirm the meeting for Monday the fourteenth?", "tags": ["names", "dates"]}
+{"id": "en_006", "lang": "en", "text": "I bought twelve apples and six oranges from the market.", "tags": ["numbers"]}
+{"id": "en_007", "lang": "en", "text": "What time does the pharmacy close on Sundays?", "tags": ["question", "times"]}
+{"id": "en_008", "lang": "en", "text": "Add two tablespoons of sugar and one teaspoon of salt.", "tags": ["numbers"]}
+{"id": "en_009", "lang": "en", "text": "Did Ananya already reply to your message?", "tags": ["question", "names"]}
+{"id": "en_010", "lang": "en", "text": "The package should arrive on the twenty third of this month.", "tags": ["dates"]}
+{"id": "en_011", "lang": "en", "text": "I will call you back in ten minutes, maybe fifteen.", "tags": ["self_correction", "numbers"]}
+{"id": "en_012", "lang": "en", "text": "Arjun said the train leaves at a quarter past eight.", "tags": ["names", "times"]}
+{"id": "en_013", "lang": "en", "text": "Can we reschedule our call to Thursday afternoon instead?", "tags": ["question", "dates"]}
+{"id": "en_014", "lang": "en", "text": "The total comes to four hundred and seventy five rupees.", "tags": ["numbers"]}
+{"id": "en_015", "lang": "en", "text": "Please remind me to pay the electricity bill by the fifth.", "tags": ["dates"]}
+{"id": "en_016", "lang": "en", "text": "Kavya is turning twenty eight next Wednesday.", "tags": ["names", "dates", "numbers"]}
+{"id": "en_017", "lang": "en", "text": "Send the file to nikhil dot verma at workmail dot com by tonight.", "tags": ["email"]}
+{"id": "en_018", "lang": "en", "text": "We should leave by eight, actually let's make it seven thirty.", "tags": ["self_correction", "times"]}
+{"id": "en_019", "lang": "en", "text": "How many guests are coming to the wedding on Saturday?", "tags": ["question", "dates"]}
+{"id": "en_020", "lang": "en", "text": "I have three meetings today and two of them overlap.", "tags": ["numbers"]}
+{"id": "en_021", "lang": "en", "text": "Meera, can you drop the kids to school at seven forty five?", "tags": ["names", "times"]}
+{"id": "en_022", "lang": "en", "text": "Our anniversary falls on the second of December this year.", "tags": ["dates"]}
+{"id": "en_023", "lang": "en", "text": "I need fifty copies of the form printed before noon.", "tags": ["numbers", "times"]}
+{"id": "en_024", "lang": "en", "text": "Is the dentist appointment at four or at four thirty?", "tags": ["question", "times"]}
+{"id": "en_025", "lang": "en", "text": "Tell Siddharth the delivery got delayed by two days.", "tags": ["names", "numbers"]}
+{"id": "hi_001", "lang": "hi", "text": "कृपया रिपोर्ट आज शाम पांच बजे तक भेज दीजिए।", "tags": ["times"]}
+{"id": "hi_002", "lang": "hi", "text": "मेरी फ्लाइट कल सुबह साढ़े नौ बजे पहुंचेगी, मुझे लेने आ जाना।", "tags": ["times"]}
+{"id": "hi_003", "lang": "hi", "text": "चलो पांच बजे मिलते हैं, नहीं नहीं, छह बजे मिलते हैं।", "tags": ["self_correction", "times"]}
+{"id": "hi_004", "lang": "hi", "text": "कृपया बिल प्रिया डॉट शर्मा एट एग्जांपल डॉट कॉम पर भेज दें।", "tags": ["email"]}
+{"id": "hi_005", "lang": "hi", "text": "रोहन, क्या तुमने सोमवार चौदह तारीख की मीटिंग पक्की कर ली?", "tags": ["names", "dates"]}
+{"id": "hi_006", "lang": "hi", "text": "मैंने बाजार से बारह सेब और छह संतरे खरीदे।", "tags": ["numbers"]}
+{"id": "hi_007", "lang": "hi", "text": "रविवार को दवाई की दुकान कितने बजे बंद होती है?", "tags": ["question", "times"]}
+{"id": "hi_008", "lang": "hi", "text": "दो चम्मच चीनी और एक चम्मच नमक डालना।", "tags": ["numbers"]}
+{"id": "hi_009", "lang": "hi", "text": "क्या अनन्या ने तुम्हारे संदेश का जवाब दे दिया?", "tags": ["question", "names"]}
+{"id": "hi_010", "lang": "hi", "text": "पार्सल इस महीने की तेईस तारीख तक पहुंच जाएगा।", "tags": ["dates"]}
+{"id": "hi_011", "lang": "hi", "text": "मैं तुम्हें दस मिनट में वापस फोन करता हूं, शायद पंद्रह मिनट में।", "tags": ["self_correction", "numbers"]}
+{"id": "hi_012", "lang": "hi", "text": "अर्जुन ने बताया कि ट्रेन सवा आठ बजे निकलती है।", "tags": ["names", "times"]}
+{"id": "hi_013", "lang": "hi", "text": "क्या हम अपनी कॉल गुरुवार दोपहर में रख सकते हैं?", "tags": ["question", "dates"]}
+{"id": "hi_014", "lang": "hi", "text": "कुल मिलाकर चार सौ पचहत्तर रुपये हुए।", "tags": ["numbers"]}
+{"id": "hi_015", "lang": "hi", "text": "मुझे पांच तारीख तक बिजली का बिल भरने की याद दिलाना।", "tags": ["dates"]}
+{"id": "hi_016", "lang": "hi", "text": "काव्या अगले बुधवार को अट्ठाईस साल की हो जाएगी।", "tags": ["names", "dates", "numbers"]}
+{"id": "hi_017", "lang": "hi", "text": "आज रात तक फाइल निखिल डॉट वर्मा एट वर्कमेल डॉट कॉम पर भेज दो।", "tags": ["email"]}
+{"id": "hi_018", "lang": "hi", "text": "आठ बजे निकलते हैं, नहीं, साढ़े सात बजे ही निकल लेते हैं।", "tags": ["self_correction", "times"]}
+{"id": "hi_019", "lang": "hi", "text": "शनिवार की शादी में कितने मेहमान आ रहे हैं?", "tags": ["question", "dates"]}
+{"id": "hi_020", "lang": "hi", "text": "आज मेरी तीन मीटिंग हैं और दो आपस में टकरा रही हैं।", "tags": ["numbers"]}
+{"id": "hi_021", "lang": "hi", "text": "मीरा, क्या तुम बच्चों को पौने आठ बजे स्कूल छोड़ दोगी?", "tags": ["names", "times"]}
+{"id": "hi_022", "lang": "hi", "text": "हमारी शादी की सालगिरह इस साल दो दिसंबर को है।", "tags": ["dates"]}
+{"id": "hi_023", "lang": "hi", "text": "दोपहर से पहले फॉर्म की पचास प्रतियां निकलवानी हैं।", "tags": ["numbers", "times"]}
+{"id": "hi_024", "lang": "hi", "text": "डेंटिस्ट की अपॉइंटमेंट चार बजे है या साढ़े चार बजे?", "tags": ["question", "times"]}
+{"id": "hi_025", "lang": "hi", "text": "सिद्धार्थ को बता दो कि डिलीवरी दो दिन देर से होगी।", "tags": ["names", "numbers"]}
+{"id": "gu_001", "lang": "gu", "text": "કૃપા કરીને રિપોર્ટ આજે સાંજે પાંચ વાગ્યે સુધી મોકલી દો.", "tags": ["times"]}
+{"id": "gu_002", "lang": "gu", "text": "મારી ફ્લાઇટ કાલે સવારે સાડા નવ વાગ્યે પહોંચશે, મને લેવા આવી જજે.", "tags": ["times"]}
+{"id": "gu_003", "lang": "gu", "text": "ચાલો પાંચ વાગ્યે મળીએ, ના ના, છ વાગ્યે મળીએ.", "tags": ["self_correction", "times"]}
+{"id": "gu_004", "lang": "gu", "text": "કૃપા કરીને બિલ પ્રિયા ડોટ શર્મા એટ એક્ઝામ્પલ ડોટ કોમ પર મોકલો.", "tags": ["email"]}
+{"id": "gu_005", "lang": "gu", "text": "રોહન, શું તેં સોમવાર ચૌદ તારીખની મીટિંગ પાક્કી કરી?", "tags": ["names", "dates"]}
+{"id": "gu_006", "lang": "gu", "text": "મેં બજારમાંથી બાર સફરજન અને છ નારંગી ખરીદ્યાં.", "tags": ["numbers"]}
+{"id": "gu_007", "lang": "gu", "text": "રવિવારે દવાની દુકાન કેટલા વાગ્યે બંધ થાય છે?", "tags": ["question", "times"]}
+{"id": "gu_008", "lang": "gu", "text": "બે ચમચી ખાંડ અને એક ચમચી મીઠું નાખવું.", "tags": ["numbers"]}
+{"id": "gu_009", "lang": "gu", "text": "શું અનન્યાએ તારા મેસેજનો જવાબ આપ્યો?", "tags": ["question", "names"]}
+{"id": "gu_010", "lang": "gu", "text": "પાર્સલ આ મહિનાની તેવીસ તારીખ સુધીમાં પહોંચી જશે.", "tags": ["dates"]}
+{"id": "gu_011", "lang": "gu", "text": "હું તને દસ મિનિટમાં પાછો ફોન કરું છું, કદાચ પંદર મિનિટમાં.", "tags": ["self_correction", "numbers"]}
+{"id": "gu_012", "lang": "gu", "text": "અર્જુને કહ્યું કે ટ્રેન સવા આઠ વાગ્યે ઉપડે છે.", "tags": ["names", "times"]}
+{"id": "gu_013", "lang": "gu", "text": "શું આપણે આપણો કોલ ગુરુવારે બપોરે રાખી શકીએ?", "tags": ["question", "dates"]}
+{"id": "gu_014", "lang": "gu", "text": "કુલ મળીને ચારસો પંચોતેર રૂપિયા થયા.", "tags": ["numbers"]}
+{"id": "gu_015", "lang": "gu", "text": "મને પાંચ તારીખ સુધીમાં લાઇટ બિલ ભરવાનું યાદ અપાવજે.", "tags": ["dates"]}
+{"id": "gu_016", "lang": "gu", "text": "કાવ્યા આવતા બુધવારે અઠ્યાવીસ વર્ષની થશે.", "tags": ["names", "dates", "numbers"]}
+{"id": "gu_017", "lang": "gu", "text": "આજે રાત સુધીમાં ફાઇલ નિખિલ ડોટ વર્મા એટ વર્કમેલ ડોટ કોમ પર મોકલ.", "tags": ["email"]}
+{"id": "gu_018", "lang": "gu", "text": "આઠ વાગ્યે નીકળીએ, ના, સાડા સાત વાગ્યે જ નીકળી જઈએ.", "tags": ["self_correction", "times"]}
+{"id": "gu_019", "lang": "gu", "text": "શનિવારના લગ્નમાં કેટલા મહેમાન આવવાના છે?", "tags": ["question", "dates"]}
+{"id": "gu_020", "lang": "gu", "text": "આજે મારી ત્રણ મીટિંગ છે અને બે એકબીજા સાથે ટકરાય છે.", "tags": ["numbers"]}
+{"id": "gu_021", "lang": "gu", "text": "મીરા, શું તું બાળકોને પોણા આઠ વાગ્યે શાળાએ મૂકી આવીશ?", "tags": ["names", "times"]}
+{"id": "gu_022", "lang": "gu", "text": "અમારા લગ્નની વર્ષગાંઠ આ વર્ષે બે ડિસેમ્બરે છે.", "tags": ["dates"]}
+{"id": "gu_023", "lang": "gu", "text": "બપોર પહેલાં ફોર્મની પચાસ નકલો કઢાવવાની છે.", "tags": ["numbers", "times"]}
+{"id": "gu_024", "lang": "gu", "text": "ડેન્ટિસ્ટની મુલાકાત ચાર વાગ્યે છે કે સાડા ચાર વાગ્યે?", "tags": ["question", "times"]}
+{"id": "gu_025", "lang": "gu", "text": "સિદ્ધાર્થને કહી દે કે ડિલિવરી બે દિવસ મોડી થશે.", "tags": ["names", "numbers"]}
+{"id": "mixed_001", "lang": "mixed", "text": "Kal subah meeting 10 बजे है, please time पर आना।", "tags": ["times"]}
+{"id": "mixed_002", "lang": "mixed", "text": "मुझे ये email अभी भेजना है, can you help मुझे?", "tags": ["email"]}
+{"id": "mixed_003", "lang": "mixed", "text": "Rohan, क्या तुमने वो report submit कर दी?", "tags": ["names", "question"]}
+{"id": "mixed_004", "lang": "mixed", "text": "चलो cafe पे मिलते हैं, actually नहीं, restaurant चलते हैं।", "tags": ["self_correction"]}
+{"id": "mixed_005", "lang": "mixed", "text": "मेरी flight कल morning साढ़े नौ बजे लैंड करेगी।", "tags": ["times"]}
+{"id": "mixed_006", "lang": "mixed", "text": "Please पांच copies print करवा दो meeting के लिए।", "tags": ["numbers"]}
+{"id": "mixed_007", "lang": "mixed", "text": "Kya tum आज रात तक काम finish कर लोगे?", "tags": ["question"]}
+{"id": "mixed_008", "lang": "mixed", "text": "आज की date तीन दिसंबर है, deadline कल है।", "tags": ["dates"]}
+{"id": "mixed_009", "lang": "mixed", "text": "Priya ने कहा कि वो नौ बजे office पहुंचेगी, नहीं, साढ़े नौ बजे।", "tags": ["names", "self_correction", "times"]}
+{"id": "mixed_010", "lang": "mixed", "text": "ये invoice चार सौ डॉलर का है, please check कर लेना।", "tags": ["numbers"]}
+{"id": "mixed_011", "lang": "mixed", "text": "Arjun, तुम्हारा birthday कौनसी तारीख को है?", "tags": ["names", "question", "dates"]}
+{"id": "mixed_012", "lang": "mixed", "text": "हमें शनिवार को शादी attend करनी है, kitne बजे शुरू होगी?", "tags": ["question", "dates"]}
+{"id": "mixed_013", "lang": "mixed", "text": "Mujhe teen meetings हैं आज, do overlap हो रही हैं।", "tags": ["numbers"]}
+{"id": "mixed_014", "lang": "mixed", "text": "આજે સાંજે 5 વાગ્યે meeting છે, please time પર આવજો.", "tags": ["times"]}
+{"id": "mixed_015", "lang": "mixed", "text": "મારે આ email હમણાં send કરવો છે, help કરીશ?", "tags": ["email"]}
+{"id": "mixed_016", "lang": "mixed", "text": "Rohan, શું તેં report submit કરી દીધો?", "tags": ["names", "question"]}
+{"id": "mixed_017", "lang": "mixed", "text": "ચાલો cafe પર મળીએ, ના, actually restaurant જઈએ.", "tags": ["self_correction"]}
+{"id": "mixed_018", "lang": "mixed", "text": "મારી flight કાલે morning સાડા નવ વાગ્યે land થશે.", "tags": ["times"]}
+{"id": "mixed_019", "lang": "mixed", "text": "Please પાંચ copies print કરાવી દો meeting માટે.", "tags": ["numbers"]}
+{"id": "mixed_020", "lang": "mixed", "text": "આજની date ત્રણ ડિસેમ્બર છે, deadline કાલે છે.", "tags": ["dates"]}
+{"id": "mixed_021", "lang": "mixed", "text": "Priya એ કહ્યું કે તે નવ વાગ્યે office પહોંચશે, ના, સાડા નવ વાગ્યે.", "tags": ["names", "self_correction", "times"]}
+{"id": "mixed_022", "lang": "mixed", "text": "આ invoice ચારસો ડોલરનું છે, please check કરી લેજે.", "tags": ["numbers"]}
+{"id": "mixed_023", "lang": "mixed", "text": "Arjun, તારો birthday કઈ તારીખે છે?", "tags": ["names", "question", "dates"]}
+{"id": "mixed_024", "lang": "mixed", "text": "અમારે શનિવારે લગ્ન attend કરવાના છે, કેટલા વાગ્યે શરૂ થશે?", "tags": ["question", "dates"]}
+{"id": "mixed_025", "lang": "mixed", "text": "મને આજે ત્રણ meetings છે, બે overlap થાય છે.", "tags": ["numbers"]}

@@ -250,3 +250,34 @@ API kept reporting them as `in_progress` for a while after the cancel request, w
 expected for a genuinely stuck interactive-prompt hang (the runner has to notice and tear
 down), but they are harmless now (superseded, will eventually time out/clean up on GitHub's
 side) and need no further action.
+
+## P4A: benchmark sentence set
+- [x] `benchmark/__init__.py`, `benchmark/sentences.jsonl`, `tests/test_benchmark_sentences.py`:
+  done, +27 tests (668 total unittest tests passing, 10 skipped -- same 10 as baseline, no new
+  skips), `python tests/test_intent.py` OK.
+- 100 original sentences (never copied from any source), 25 each of English, Hindi
+  (Devanagari), Gujarati, and code-mixed -- written to cover messages, e-mails, dates, times,
+  numbers, Indian names, questions and self-corrections, with at least one self-correction and
+  one question per language group and tag coverage (`numbers`, `dates`, `times`, `names`,
+  `question`, `self_correction`, `email`) spread across all four groups, not concentrated in one.
+- `load_sentences(path=None) -> list[dict]`: parses `sentences.jsonl` (default: the file next to
+  the module) and validates every invariant `tests/test_benchmark_sentences.py` also checks
+  (duplicate/missing id, wrong id prefix for the group, non-`en`/`hi`/`gu`/`mixed` lang, empty
+  text, duplicate text within a group, non-list tags, script/lang mismatch, wrong group/total
+  size), raising `ValueError` with a clear message on the first violation -- so 4B's recorder and
+  4D's runner can both reuse it instead of re-parsing/re-checking the JSONL themselves.
+- Decision recorded in `docs/DECISIONS.md`: "mixed" sentences must literally contain both Latin
+  letters and Devanagari-or-Gujarati letters (not purely-romanized Hinglish/Gujlish, which would
+  need a vocabulary whitelist to tell apart from plain English) -- a simplifying rule for the
+  spec's "use your judgment, document it" clause. The script classifier lives independently in
+  `benchmark/__init__.py` (stdlib-only, no import from `vaani.dictation`) rather than reusing
+  `cleaner.detect_script`, whose ">20%" "mixed" threshold is tuned for a different purpose (LLM
+  guardrails, not sentence-set validation).
+- Risks/open questions for 4B/4D: the per-sentence `tags` vocabulary used here (`numbers`,
+  `dates`, `times`, `names`, `question`, `self_correction`, `email`) is informal/not an enum --
+  4D's per-tag result breakdowns (if any) should treat it as open-ended strings, not a fixed set.
+  Expected read-aloud duration (3-15s) was not measured against real speech, only estimated from
+  sentence length when drafting; the owner recording 4B's clips may find a few sentences read
+  faster or slower than intended, which is fine (duration is advisory, not a hard pass/fail check
+  anywhere in this part). Full suite + `test_intent.py` green before committing; push result: see
+  the "P4A: benchmark sentence set" commit itself.

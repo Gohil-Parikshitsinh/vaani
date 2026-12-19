@@ -214,3 +214,32 @@ gating the test is simple, certain to stop the hang, and the test still exists f
 to run by hand on a real machine.
 Why safest/simplest to change later: one `skipUnless` line plus an explanatory docstring;
 un-gating it (e.g. once someone verifies a console-safe way to run it) is a one-line revert.
+
+## 2026-12-19 -- P4A: "mixed" sentences must literally mix scripts, not just vocabulary
+The part file allows "mixed" to be "Hinglish in Devanagari or romanized, and Gujarati with
+English words", and its test description for "mixed" says it "must not be empty and must
+actually look mixed e.g. contain at least some Latin AND some Devanagari/Gujarati, or be
+clearly romanized -- use your judgment, document it if you make a simplifying rule."
+Decision: every one of the 25 `mixed` sentences literally contains both Latin letters and
+Devanagari-or-Gujarati letters in the same sentence (e.g. "Kal subah meeting 10 बजे है,
+please time पर आना।", "Priya એ કહ્યું કે તે નવ વાગ્યે office પહોંચશે..."), instead of also
+writing some sentences that are *purely* romanized Hindi/Gujarati (all-Latin-script
+Hinglish/Gujlish with no Devanagari/Gujarati characters at all, e.g. "Kal milte hain,
+phone zaroor karna"). `benchmark/__init__.py`'s `_script_matches_lang("mixed", text)`
+enforces exactly this: `has_latin and (has_deva or has_guj)`.
+Alternatives considered: (a) also accept purely-romanized sentences as "mixed", detected
+via a hardcoded whitelist of common Hindi/Gujarati romanized words ("hai", "nahi", "kal",
+"chalo", "majama", ...) -- rejected because it needs an open-ended, inherently incomplete
+word list (a small NLP problem of its own) just to tell "mixed" apart from plain "en", and
+a wrong classification there is a false invariant no test can really catch; (b) use
+`vaani.dictation.cleaner.detect_script`'s existing ">20% of letters" "mixed" heuristic --
+rejected because that threshold is tuned for the post-processor's guardrails (rejecting a
+clearly-wrong-script LLM answer), not for validating a hand-written sentence set, and would
+also require `benchmark/` to import from `vaani.dictation` for a one-line script check,
+adding a cross-package coupling this part's files do not otherwise need.
+Why safest/simplest to change later: the rule is one small pure function,
+`_script_matches_lang` in `benchmark/__init__.py` (mirrored, for independent checking, in
+`tests/test_benchmark_sentences.py`'s own `_script_flags` helper); a future addition of
+purely-romanized "mixed" sentences only needs to loosen this one function (and add a
+vocabulary check) without touching the rest of the sentence set or `load_sentences()`'s
+other invariants.
