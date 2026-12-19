@@ -295,6 +295,7 @@ def _run_streaming_clip(
     llm_factory: Factory,
     speed: float,
     sleep: Callable[[float], None],
+    clock: Callable[[], float],
 ) -> ClipResult:
     from vaani.dictation.pipeline import DictationSession
     from vaani.dictation.postprocess import PostProcessor
@@ -316,7 +317,16 @@ def _run_streaming_clip(
         for frame in frames_from_audio(audio):
             session.feed(frame)
             sleep((FRAME_MS / 1000.0) / speed)
+        # Mark the hotkey-release-equivalent instant *after* the simulated speaking time
+        # (the sleep loop above), not at session.begin() -- mirroring
+        # vaani/desktop/app.py's own release_t0, which is what "total_ms"/"latency" means
+        # everywhere else in this codebase (release-to-text, not press-to-text). The
+        # DictationSession's own internal Tracer spans begin()..end() instead, which is the
+        # right thing for it to report but the wrong thing for this benchmark to reuse
+        # verbatim: see docs/DECISIONS.md, "P4 review: benchmark total_ms was press-to-text".
+        release_t0 = clock()
         result = session.end()
+        total_ms = round((clock() - release_t0) * 1000.0, 1)
     finally:
         session.close()
 
@@ -343,7 +353,7 @@ def _run_streaming_clip(
         total_stt_ms=total_stt_ms,
         cleanup_ms=timings.get("cleanup_done"),
         llm_ms=timings.get("llm_ms"),
-        total_ms=timings.get("total_ms"),
+        total_ms=total_ms,
         rtf=rtf,
         error=None,
         **_score(clip["reference"], result.raw_text, result.final_text),
@@ -378,8 +388,12 @@ def _run_batch_clip(
     dict_config = _build_dictation_config(config)
     postprocessor = PostProcessor(llm, config=dict_config)
 
-    t_begin = clock()
     sleep(audio_duration_s / speed)
+    # t_release is the hotkey-release-equivalent instant, *after* the simulated speaking
+    # time above -- "total_ms" below must be measured from here, not from before the sleep,
+    # or it silently includes the clip's own spoken duration (several seconds, typically)
+    # instead of being release-to-text latency. See docs/DECISIONS.md, "P4 review:
+    # benchmark total_ms was press-to-text", and the matching fix in _run_streaming_clip.
     t_release = clock()
     transcript = transcriber.transcribe(audio, language=language)
     t_stt_done = clock()
@@ -388,7 +402,7 @@ def _run_batch_clip(
 
     stt_wait_ms = round((t_stt_done - t_release) * 1000.0, 1)
     cleanup_ms = round((t_done - t_stt_done) * 1000.0, 1)
-    total_ms = round((t_done - t_begin) * 1000.0, 1)
+    total_ms = round((t_done - t_release) * 1000.0, 1)
     rtf = metrics.real_time_factor(stt_wait_ms / 1000.0, audio_duration_s) if audio_duration_s > 0 else None
 
     return ClipResult(
@@ -471,7 +485,7 @@ def run_benchmark(
                 result = _run_streaming_clip(
                     clip, audio, config,
                     vad_factory=vad_factory, transcriber_factory=transcriber_factory,
-                    llm_factory=llm_factory, speed=speed, sleep=sleep,
+                    llm_factory=llm_factory, speed=speed, sleep=sleep, clock=clock,
                 )
             else:
                 result = _run_batch_clip(

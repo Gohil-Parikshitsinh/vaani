@@ -534,3 +534,44 @@ side) and need no further action.
   for the first time (see docs/BENCHMARK.md).
 - Push: see the "P4E: benchmark report and docs (Phase 4 complete)" commit itself for the
   push result.
+
+## P4 independent review and fix
+A fresh subagent that had not written any of Phase 4's code reviewed the full diff
+(`ff3f19e..6bb0a1f`), re-ran the tests (816 passed, 10 skipped, matching the log), and
+empirically reproduced one real, high-impact defect with a small script against the real
+code (not just reading it):
+
+**`benchmark/run.py`'s `total_ms` silently included the entire simulated spoken-clip
+duration instead of being release-to-text latency**, in both `_run_streaming_clip()` and
+`_run_batch_clip()`. In streaming mode, the clock/tracer span used for `total_ms` started
+at `session.begin()` -- *before* the per-frame `sleep((FRAME_MS/1000)/speed)` calls that
+pace the simulated speaking time -- so it covered the whole utterance, not just the
+post-release STT+cleanup work. In batch mode, `t_begin = clock()` was likewise taken
+*before* the `sleep(audio_duration_s / speed)` that models the clip's spoken duration. Both
+docs/BENCHMARK.md and report.py's own docstring already correctly describe `total_ms` as
+"release-to-text" (matching `vaani/desktop/app.py`'s real `release_t0` pattern) -- only the
+runner's arithmetic was wrong. Reviewer's reproduction: a 2.1s synthetic clip reported
+`total_ms` of ~2100ms (essentially the clip's own duration) even though fake-transcriber/
+no-LLM processing takes under a millisecond -- i.e. every real benchmark run at the default
+`--speed 1.0` would have reported "latency" inflated by each clip's own spoken duration
+(typically several seconds), landing directly in README.md via `--update-readme` and in any
+future resume claim. Existing tests never caught this because every one of them passes
+`sleep=_no_sleep` (instant), making the inflation (proportional to real sleep time)
+invisible under test.
+Fixed: both clip runners now take their "release" timestamp *after* the simulated-speaking
+sleep (streaming: a new `release_t0 = clock()` right before `session.end()`, with
+`total_ms` computed from there, not from `timings.get("total_ms")`'s begin-to-done span
+which is correctly a different thing for `DictationSession`'s own internal `Tracer` to
+report; batch: `total_ms` now measured from the existing `t_release` instead of the
+now-removed `t_begin`). Added `TotalMsExcludesSimulatedSpeakingTimeTests` (2 new tests) using
+a fake clock that advances exactly when `sleep()` is called, so a multi-second simulated
+clip duration is distinguishable from near-zero fake-processing time without the test
+itself taking multiple seconds -- proves `total_ms` stays under 500ms for a clip whose
+simulated speaking time alone would be ~3000ms if the old bug were still present. 818
+unittest tests now pass (was 816), 10 skipped (unchanged), `test_intent.py` OK.
+The reviewer also checked (and found correct, no defect): corpus-level aggregation truly
+sums errors/ref-length rather than averaging per-clip rates; empty/silent/missing-WAV
+clips are handled without crashing; `record.py`'s manifest resume/`--redo` logic;
+`report.py`'s README marker-replacement cannot corrupt the file; and `llm_bench.py`'s
+newest-results-file auto-discovery always reports its source file so a mismatch would be
+visible, not silent. Only the one defect above required a code change.

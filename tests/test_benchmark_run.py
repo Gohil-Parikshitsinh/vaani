@@ -707,5 +707,80 @@ class SubprocessHelpTests(unittest.TestCase):
         self._assert_help_is_heavy_import_free("benchmark.llm_bench")
 
 
+class _FakeClock:
+    """Advances only when `sleep()` below is called with it, by exactly the requested
+    amount -- so a test can simulate "this clip took N real seconds to speak" without
+    actually waiting N seconds, while still exercising the real total_ms arithmetic."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.t += seconds
+
+
+class TotalMsExcludesSimulatedSpeakingTimeTests(unittest.TestCase):
+    """Regression (found by independent review): total_ms must be release-to-text latency,
+    not press-to-text -- it must NOT include the time spent "speaking" the clip (the
+    sleep() calls that pace frame-feeding/the whole-clip wait at real-time speed). Uses a
+    fake clock that advances exactly when sleep() is called, so a multi-second simulated
+    clip duration is distinguishable from the (near-zero, fake-transcriber) actual
+    processing time without the test itself taking multiple seconds."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = Path(self._tmp.name)
+        # A long clip: if total_ms included this speaking time, it would be >= ~2000ms.
+        self.audio = _clip_audio(leading_s=0.5, speech_s=2.0, trailing_s=0.5)
+        _write_clip(self.data_dir, "en_001", "en", "hello there", self.audio)
+
+    def _config(self, streaming: bool) -> dict:
+        return {
+            "name": "latency_test", "whisper_model": "tiny", "compute_type": "int8",
+            "beam_size": 1, "streaming": streaming, "llm_enabled": False,
+            "language_mode": "forced",
+        }
+
+    def test_streaming_total_ms_excludes_simulated_speaking_time(self) -> None:
+        clock = _FakeClock()
+        payload = run_benchmark(
+            data_dir=self.data_dir, config=self._config(streaming=True),
+            sleep=clock.sleep, clock=clock.now,
+            vad_factory=_energy_vad_factory,
+            transcriber_factory=_fixed_transcriber_factory("hello there", "en"),
+            llm_factory=_no_llm_factory, log=lambda *a, **k: None,
+        )
+        clip = payload["clips"][0]
+        self.assertIsNone(clip["error"])
+        self.assertGreaterEqual(clip["audio_duration_s"], 2.0)
+        self.assertIsNotNone(clip["total_ms"])
+        # The simulated speaking time alone (frame-feeding sleeps) is ~3s of fake-clock
+        # advancement for a 3s clip; total_ms must be far below that, not include it.
+        self.assertLess(clip["total_ms"], 500.0, clip["total_ms"])
+
+    def test_batch_total_ms_excludes_simulated_speaking_time(self) -> None:
+        clock = _FakeClock()
+        payload = run_benchmark(
+            data_dir=self.data_dir, config=self._config(streaming=False),
+            sleep=clock.sleep, clock=clock.now,
+            transcriber_factory=_fixed_transcriber_factory("hello there", "en"),
+            llm_factory=_no_llm_factory, log=lambda *a, **k: None,
+        )
+        clip = payload["clips"][0]
+        self.assertIsNone(clip["error"])
+        self.assertGreaterEqual(clip["audio_duration_s"], 2.0)
+        self.assertIsNotNone(clip["total_ms"])
+        self.assertLess(clip["total_ms"], 500.0, clip["total_ms"])
+        # stt_wait_ms + cleanup_ms should account for (approximately) all of total_ms in
+        # batch mode, confirming total_ms was measured from release (post-sleep), not begin.
+        self.assertAlmostEqual(
+            clip["total_ms"], clip["stt_wait_ms"] + clip["cleanup_ms"], delta=1.0
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -513,3 +513,27 @@ path.
 Why safest/simplest to change later: the distinction is one `any(ch in arg for ch in
 _GLOB_CHARS)` check in a single function; a future stricter or looser rule (e.g. always
 erroring on zero matches) only touches `expand_paths()`.
+
+## 2026-12-19 -- P4 review: benchmark total_ms was press-to-text, not release-to-text
+An independent reviewer found and empirically reproduced that `benchmark/run.py`'s
+`total_ms` (in both `_run_streaming_clip` and `_run_batch_clip`) measured from before the
+`sleep()` call that simulates the clip's own spoken duration, so it silently included that
+duration instead of being release-to-text latency -- despite `report.py` and
+`docs/BENCHMARK.md` already documenting it as release-to-text, matching
+`vaani/desktop/app.py`'s real `release_t0` pattern.
+Decision: both runners now take their "release" timestamp after the speaking-time sleep
+(streaming: a new `release_t0 = clock()` right before `session.end()`; batch: reuse the
+already-existing `t_release`, dropping the now-unused `t_begin`), and compute `total_ms`
+from there. `DictationSession`'s own internal `Tracer.report()["total_ms"]` (begin-to-done)
+is deliberately NOT reused for this -- that is a different, also-correct number (what the
+Tracer itself is for), just not what this benchmark's "total_ms" column means.
+Alternative considered: rename the benchmark's field instead of fixing it (e.g.
+`press_to_text_ms`) and add a separate correctly-measured field -- rejected because every
+consumer (report.py, docs/BENCHMARK.md, the README table) already assumes and documents
+release-to-text semantics for `total_ms`; changing the meaning of a field nobody has
+written real data to yet is simpler and more honest than carrying two similarly-named
+numbers forward.
+Why safest/simplest to change later: a two-line timestamp-placement change per runner,
+covered by a new regression test (`TotalMsExcludesSimulatedSpeakingTimeTests`) that uses a
+fake clock advancing exactly on `sleep()` calls, so the distinction is cheap to re-verify
+if the runners are restructured again.
