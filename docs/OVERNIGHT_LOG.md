@@ -1297,3 +1297,57 @@ Re-verified after all three fixes: `cargo check`/`clippy --all-targets -D warnin
 --check` all clean, `cargo test` 19/19 passed (18 + 1 new regression test). Frontend
 unaffected (no frontend files touched by these fixes): `npm run typecheck`/`lint` 0
 errors, `npm test` 90/90 passed, `npm run build` succeeds.
+
+## 6D: integration, CI job, docs -- done
+`desktop-app/README.md` (new): prerequisites (Node LTS, Rust via rustup, WebView2 --
+built into Windows 11, a separate install on Windows 10), accurate per-command docs for
+`npm run tauri dev` (confirmed by reading `src-tauri/src/lib.rs`'s `setup()` hook that
+`SidecarManager` really does auto-launch `python -m vaani serve`, so the owner does NOT
+need to start it manually there), `npm run dev` (browser mode -- confirmed live by
+actually running `python -m vaani serve --no-engine` in this sandbox and checking
+`session.json`'s real contents against `SessionInfo`'s shape, then describing the two
+real ways to get a token into the dev-mode UI: a URL query string, or the app's own
+paste-and-persist connect form), and `npm run tauri build`. A "what's verified vs. not"
+section (frontend/Rust checks pass on Linux; nothing about tray/overlay/shutdown/
+autostart/packaged-build verified anywhere yet) and a "what's not wired up yet" section
+(the `sidecar_status` crash-cap gap, the deferred `externalBin`) carried over accurately
+from the review findings, not re-asserted from memory.
+
+CI: `.github/workflows/ci.yml`'s `desktop-app-windows` job replaces the placeholder --
+`windows-latest`, `timeout-minutes: 45` (3x the biggest existing Python job's timeout,
+since a cold Rust+Tauri build is much slower), Node LTS + `dtolnay/rust-toolchain@stable`
++ `Swatinem/rust-cache@v2` (cargo registry + `src-tauri/target`, to keep repeat runs from
+recompiling the whole dependency tree), `npm ci`/`typecheck`/`lint`/`test`/`build`, then
+`npm run tauri build` (full release build + installer bundling), then uploads both the
+installer bundle and the raw `.exe` as a build artifact (`if: always()`, so a partial
+build still uploads whatever exists). Hand-rolled steps chosen over `tauri-apps/tauri-
+action` (that action's own design centers on attaching a build to a GitHub Release, not
+a plain CI-verify job, and hand-rolling keeps each step's pass/fail visible, matching
+this file's existing two Python jobs' style). No explicit WiX/NSIS install step --
+relying on Tauri's bundler auto-fetching those tools on Windows (documented Tauri
+behavior); flagged as the main unknown this CI job's own first real run needs to confirm.
+
+Root `README.md`: new "Desktop app" section (same verified/not-verified honesty as
+`desktop-app/README.md`, briefly, linking there for the full version) -- plus, while
+reviewing accuracy here, the orchestrator also corrected three now-stale `## Status`
+table rows the 6D agent had correctly left alone as out of its own assigned scope but
+flagged in its report ("Voice editing commands | Planned" and "FastAPI + WebSocket
+backend, Tauri/React desktop app | Planned" were both wrong by this point in the night --
+Phase 3 and Phase 5/6 shipped since that table was last touched).
+
+Verified independently by the orchestrator: `python3 -c "import yaml; ...
+safe_load(...)"` parses the CI file cleanly (3 jobs: `python-windows`, `python-linux`,
+`desktop-app-windows`); `npm run typecheck`/`lint` 0 errors, `npm test` 90/90 passed,
+`npm run build` succeeds (re-confirmed after 6D's changes, which touched no source
+files). `git status` confirms only `.github/workflows/ci.yml`, root `README.md`, and the
+new `desktop-app/README.md` changed by 6D itself (plus `CLAUDE.md`'s own Layout/Status
+update and the `README.md` table fix, both done directly by the orchestrator per the
+master prompt's "update CLAUDE.md after each phase" step).
+
+**Phase 6 (6A-6D) is now complete and independently reviewed**, with all review findings
+either fixed (overlay focus-stealing, the Windows graceful-shutdown console issue, the
+sidecar stop() race) or explicitly documented as deferred (the overlay's capability
+over-grant, the `sidecar_status` UI gap). Next: push, check the new
+`desktop-app-windows` CI job's first real run (the one thing nothing in this sandbox
+could verify), then proceed to Phase 7 (polish, packaging, MORNING.md hand-off) per
+`docs/prompts/P7-polish.md`.

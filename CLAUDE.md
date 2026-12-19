@@ -1,6 +1,6 @@
 # Vaani
 Offline, on-device voice dictation app (Wispr Flow-style) for Windows, plus a voice-command mode.
-English / Hindi / Gujarati. Python 3.12 backend; Tauri + React desktop shell planned.
+English / Hindi / Gujarati. Python 3.12 backend; Tauri + React desktop shell built, not yet run on Windows.
 
 ## Direction
 Primary goal: dictation. Hold a global hotkey, speak, get clean text typed into the active app.
@@ -80,6 +80,23 @@ vaani/server/: __init__.py (re-exports), store.py (SettingsStore: settings.json 
 tests/: ... test_server_store.py, test_server_engine.py, test_server_api.py, test_server_cli.py
   (all fakes for the engine/Win32/Whisper/Ollama; test_server_cli.py's SubprocessCliTests has
   the one real end-to-end run: a real socket, real /health and /status, SIGTERM shutdown)
+desktop-app/: Tauri v2 + React + TypeScript desktop shell (separate from the Python package
+  vaani/desktop/), wrapping vaani/server/'s API. src/api/: VaaniApiClient (every docs/API.md
+  endpoint), VaaniEventsClient (/events WS, backoff reconnect), session.ts (token/port discovery:
+  Tauri `read_session_file` command, then a URL query param, then a pasted-and-persisted
+  session). src/components/: Button, Card, StatusPill, Toggle, Field. src/screens/: Home,
+  Settings, Dictionary, History, About. src/overlay/: the "Listening..." overlay's own page
+  (reuses VaaniEventsClient; told apart from the main app by Tauri window label, see
+  src/main.tsx). src-tauri/: session.rs (`read_session_file`/`open_log_folder` commands,
+  mirrors vaani/server/store.py's app_data_dir()), sidecar.rs (SidecarManager: supervises
+  `python -m vaani serve` on its own thread, restarts on crash up to MAX_RESTARTS, graceful
+  shutdown via SIGTERM/CTRL_BREAK_EVENT), tray.rs (tray icon/menu over a small ureq HTTP
+  client), overlay.rs (frameless/transparent/always-on-top/click-through/non-focusable overlay
+  window), autostart.rs (tauri-plugin-autostart wiring for Settings' "Start with Windows").
+  `tauri.conf.json`'s `externalBin` deliberately unset until Phase 7 ships the packaged
+  sidecar binary. CI: `.github/workflows/ci.yml`'s `desktop-app-windows` job (windows-latest:
+  npm typecheck/lint/test/build, `cargo tauri build`, uploads the installer as an artifact).
+  desktop-app/README.md (prerequisites, commands, verified-vs-not).
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
@@ -126,14 +143,32 @@ actually runs). All of it is unit-tested with fakes (engine/Win32/Whisper/Ollama
 one real subprocess test (`tests/test_server_cli.py`'s `SubprocessCliTests`) that starts a real server
 on an auto-picked port and exercises `/health`/`/status`/shutdown over an actual socket. `docs/API.md`
 documents every endpoint/event for the Phase 6 desktop app to build against. `python -m vaani dictate`
-and the plain assistant invocation are unaffected.
-Next: P6 desktop app, P7 polish, in that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and
-docs/PLAN.md. Remaining live checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text
-(paste path), admin windows; Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full
-hotkey-driven command flow (select text, hold the command hotkey, speak an instruction) in a real app;
-Phase 4's full record -> run -> report cycle on the owner's own machine (see docs/BENCHMARK.md); Phase
-5's owner check: `python -m vaani serve`, then open `http://127.0.0.1:<port>/health` in a browser (see
-docs/API.md). Update this status after each phase.
+and the plain assistant invocation are unaffected. A later independent review found and fixed three real
+`vaani/server/` bugs the fakes-based tests couldn't catch: an `Engine.start()`/`stop()` concurrency race, a
+non-atomic `session.json` write, and a `!=` vs. `secrets.compare_digest` token-comparison timing nit --
+see docs/OVERNIGHT_LOG.md's "P5 independent review and fixes" entries.
+Phase 6 (desktop app, 6A-6D) built: `desktop-app/` is a Tauri v2 + React + TypeScript shell wrapping
+`vaani/server/`'s API (docs/API.md) -- a typed API/WebSocket client, five screens (Home/Settings/
+Dictionary/History/About), a tray icon with Pause/Resume/Language/Quit, a sidecar manager that launches
+and supervises `python -m vaani serve` and shuts it down gracefully, and a frameless/transparent/
+always-on-top "Listening..." overlay window. An independent review (same process as every other phase)
+found and fixed two real bugs no test could catch -- the overlay would have stolen keyboard focus on
+every dictation start (missing `.focusable(false)`), and the Windows graceful-shutdown call
+(`GenerateConsoleCtrlEvent`) would almost certainly have been a no-op in a real release build (no
+attached console) -- plus a sidecar-shutdown concurrency race, fixed and covered by a regression test.
+All of it is unit-tested (`npm test`: 90 passed; `cargo test`: 19 passed) and typecheck/lint/build/
+clippy/fmt all pass on Linux; NOTHING has been run on a real Windows machine yet -- no tray, no overlay,
+no packaged build, no autostart -- that is what the new `desktop-app-windows` CI job and the owner's own
+machine are for. See docs/OVERNIGHT_LOG.md's "Phase 6" sections for the full build-and-review history.
+Next: P7 polish, then FINISH -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining live
+checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text (paste path), admin windows;
+Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full hotkey-driven command flow
+(select text, hold the command hotkey, speak an instruction) in a real app; Phase 4's full record -> run
+-> report cycle on the owner's own machine (see docs/BENCHMARK.md); Phase 5's owner check: `python -m
+vaani serve`, then open `http://127.0.0.1:<port>/health` in a browser (see docs/API.md); Phase 6's owner
+check (two levels, see desktop-app/README.md): quick (`cd desktop-app; npm install; npm run tauri dev`,
+or browser mode with no Rust) and full (packaged build via `npm run tauri build`, tray/overlay/autostart
+exercised live). Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

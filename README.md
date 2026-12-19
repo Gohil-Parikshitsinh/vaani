@@ -27,9 +27,10 @@ you control the PC by voice.
 | Rule-based clean-up (fillers, self-corrections, spoken punctuation, question marks) | Done |
 | LLM clean-up (per-app tone) with guardrails and rule-based fallback | Built; too slow on a laptop CPU so far, tuning in progress |
 | Custom dictionary that learns (SQLite) | Done |
-| Voice editing commands (rewrite, translate, summarize) | Planned |
-| FastAPI + WebSocket backend, Tauri/React desktop app | Planned |
-| Benchmark: word error rate and latency on Hindi, Gujarati, English, mixed | Planned (no results yet) |
+| Voice editing commands (rewrite, translate, summarize, select-and-speak-an-instruction) | Done, Windows (command line), not yet tested live |
+| FastAPI + WebSocket backend | Done, unit-tested; live owner check (`python -m vaani serve`) still pending |
+| Tauri/React desktop app | Built (tray, overlay, settings/dictionary/history UI); Linux-side checks (typecheck/lint/test/build, `cargo test`) pass, nothing verified on Windows yet -- see the "Desktop app" section below |
+| Benchmark: word error rate and latency on Hindi, Gujarati, English, mixed | Harness built and unit-tested; no real WER/latency numbers measured yet |
 | Custom "Hey Vaani" wake word | Planned |
 
 No accuracy or latency figures are published yet. They will be added only after they are measured.
@@ -126,6 +127,35 @@ only, auto-picks a free port if `--port` (default `8765`) is busy, and prints a 
 where the session file holding it is written. `--no-engine` starts the API without the dictation engine
 (settings/dictionary/history only, for UI development); `--lang`/`--no-llm` override settings.json for
 that one launch. See [docs/API.md](docs/API.md) for every endpoint and WebSocket event, with examples.
+
+## Desktop app
+
+`desktop-app/` is a Tauri v2 + React + TypeScript desktop shell (tray icon, settings UI, dictionary/history
+browser, a small floating "listening" overlay pill) wrapping the backend above -- it talks to it purely over
+the HTTP/WebSocket API in [docs/API.md](docs/API.md) and contains no dictation logic of its own. See
+[desktop-app/README.md](desktop-app/README.md) for prerequisites and commands, and
+[docs/OVERNIGHT_LOG.md](docs/OVERNIGHT_LOG.md)'s "Phase 6" sections for what was built in each part and what
+an independent review found and fixed.
+
+**Verified** (in this repository's own Linux CI/sandbox): the frontend's typecheck, lint, test suite (90
+tests) and production build all pass, and the Rust side's `cargo check`/`clippy`/`fmt --check`/`cargo test`
+(19 tests) all pass on Linux.
+
+**Not yet verified anywhere** (needs a real Windows machine, or a green run of this repo's
+`desktop-app-windows` CI job): the tray icon and its menu, the overlay window's click-through and placement,
+graceful shutdown of the backend process on quit, single-instance/autostart, and the packaged installer build
+end to end. Nothing here should be read as "the Tauri app works on Windows" until one of those actually runs.
+
+Quick start (full version in [desktop-app/README.md](desktop-app/README.md)):
+
+```powershell
+cd desktop-app
+npm install
+npm run tauri dev   # the real app; launches `python -m vaani serve` for you
+# or, browser-only UI dev with no Rust installed:
+python -m vaani serve --no-engine   # in a separate terminal, from the repo root
+npm run dev                         # then paste the printed token into the app
+```
 
 ## Configuration
 

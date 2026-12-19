@@ -1152,3 +1152,32 @@ changes at the exact point of failure (one window-creation flag, one FFI call se
 mutex merge) with regression coverage added where testable in this sandbox; the two
 deferred items are called out explicitly, with the reasoning for deferring each, rather
 than left for someone else to rediscover.
+
+## 2026-12-19 -- P6D: hand-rolled CI steps over tauri-action, no explicit WiX/NSIS step
+- **`desktop-app-windows` CI job hand-rolls its steps** (checkout, Node, Rust, `npm ci`/
+  typecheck/lint/test/build, `npm run tauri build`, upload-artifact) rather than using
+  `tauri-apps/tauri-action`. That action's primary design centers on building and
+  attaching to a GitHub Release (tagName/releaseId-driven); nothing is being published or
+  signed yet, so using it as a plain CI-verify job would mean working against its own
+  grain for no real benefit, and its no-release behavior couldn't be verified from this
+  sandbox anyway. Hand-rolling keeps every step's pass/fail visible and matches this
+  file's two existing Python jobs' own style.
+- **No explicit WiX/NSIS install step** before `npm run tauri build` -- Tauri's bundler
+  downloads these itself on Windows when missing (documented behavior), and
+  `windows-latest` runners have outbound internet access. Alternative: a dedicated
+  `choco install wixtoolset nsis` step -- not added, to avoid an extra third-party
+  package-manager dependency that may not be needed; flagged as the main real unknown
+  this job's first actual run needs to confirm (if it turns out to be needed, it is a
+  one-line addition, not a redesign).
+- **`Swatinem/rust-cache@v2` added** (not explicitly asked for) to avoid a full
+  dependency-tree recompile on every CI run, given a cold Rust+Tauri build is by far the
+  slowest thing in this workflow. Low risk, well-known maintained action.
+- **Root `README.md`'s `## Status` table**: three rows corrected by the orchestrator
+  (not 6D's own agent, which correctly flagged them as out of its assigned scope rather
+  than silently changing something it wasn't asked to touch) since they were plainly
+  stale by this point in the night (claiming Phase 3's voice-edit commands and Phase 5/6's
+  backend+desktop app were still "Planned" when all three had since shipped).
+Why safest/simplest to change later: the CI design choices are both reversible (switching
+to `tauri-action` later, or adding a Chocolatey step, are small diffs) and transparent
+(every step's intent is readable directly from the YAML); the README fix just makes an
+existing table match reality already documented elsewhere in this same file.
