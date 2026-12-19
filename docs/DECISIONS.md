@@ -134,3 +134,49 @@ Why safest/simplest to change later: a single early `return None` in `copy_selec
 caller that needs to distinguish the two cases can have `copy_selection` grow an optional
 out-parameter or a richer result type without changing today's call sites, which only check
 `is None`.
+
+## 2026-12-19 -- P3D: a new "working" beeper tone for the command flow
+The part file's RELEASE sequence is "...instruction text -> interpret() -> working beep ->
+CommandTransformer.apply(...)", but `DictationApp`'s existing beeper (`_NullBeeper`/
+`_WinsoundBeeper`, both private to `vaani/desktop/app.py`, so safe to extend) only has
+`start`/`stop`/`cancel`/`error` -- there was no "working" tone to call. Decision: add a fifth
+method, `working()`, played as a single 550 Hz/100 ms tone (distinct from the four existing
+880/660/440/220 Hz tones) right after a command instruction is captured and interpreted, just
+before the (possibly multi-second) LLM call -- so the owner has an audible cue that the
+release registered and something is happening, separate from "recording stopped" (`stop()`,
+played right when capture ends) and "something went wrong" (`error()`).
+Alternatives considered: reusing `start()` or `stop()` for this cue -- rejected because it
+would be indistinguishable from "recording started/stopped" by ear, defeating the point of a
+separate cue; adding no audible cue at all -- rejected as a smaller reading of the part file's
+explicit "working beep" step than intended.
+Why safest/simplest to change later: one new method on two small, already-private classes in
+`vaani/desktop/app.py` (not a shared interface); the exact frequency/duration is trivial to
+retune once the owner has actually heard it.
+
+## 2026-12-19 -- P3D: empty command instruction short-circuits before interpret()/apply()
+`result.final_text`/`raw_text` can come back empty after a command-chord RELEASE (the owner
+held the hotkey but said nothing, or the mic captured only silence) -- a case the part file
+does not mention. Decision: treat it the same as "nothing to do" -- log "command: no
+instruction heard; selection left untouched", play the error tone, and skip `interpret()`/
+`CommandTransformer.apply()` entirely, rather than let an empty instruction flow through as
+`CommandKind.CUSTOM` with an empty `params["instruction"]` (which `transform.py`'s
+`_instruction_text()` would silently turn into a generic "rewrite as instructed" instruction,
+making a real, confusing LLM call -- and spend several seconds of Ollama time -- for
+something the user never actually asked for).
+Why safest/simplest to change later: one early-return guard in
+`DictationApp._on_command_release()`; removing it (to let empty instructions reach the LLM
+after all) is a one-line revert if that turns out to be preferred.
+
+## 2026-12-19 -- P3D: `--no-commands` disables the command chord at the app layer, not the listener
+`WindowsHotkeyListener` (3A) always validates and registers exactly two chords, "dictate" and
+"command", from `DesktopSettings` -- there is no constructor option to register only one (and
+`vaani/desktop/hotkey.py` is out of this part's file list). Decision: `--no-commands` (and
+"Ollama not running" at startup) disables the command flow at the `DictationApp` layer
+instead: a command-chord PRESS/RELEASE is logged and otherwise a no-op, exactly like 3A's own
+placeholder behavior, while the real Win32 listener keeps physically watching Right Alt (or
+whatever `command_hotkey` is set to) -- harmless, since nothing observable happens when it is
+pressed.
+Why safest/simplest to change later: `DictationApp(..., commands_enabled=False, ...)` is a
+plain constructor flag; wiring a real "don't even register this chord" option into
+`WindowsHotkeyListener` later (if ever wanted, e.g. to free up the key for some other
+shortcut) is additive and does not change this part's files.

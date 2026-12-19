@@ -84,6 +84,23 @@ keyboard focus (English, Hindi or Gujarati). Options: `--hotkey`, `--mode hold|t
 Run `python -m vaani dictate --help` for the full list. Windows-only. On a laptop CPU the LLM clean-up is
 currently too slow, so `--no-llm` is recommended for now; setting `--lang` avoids wrong language detection.
 
+## Commands
+
+Select text in any app, hold the command hotkey (`Right Alt` by default), say what to do, release, and the
+selection is replaced by the result -- rewrite the tone, translate, shorten, expand, fix grammar, summarize, or
+turn it into bullet points. English, Hindi (Devanagari or romanized) and Gujarati instructions are understood,
+e.g. "make this more formal", "translate this to Hindi", "summarize in one line", "इसे छोटा करो",
+"આને અંગ્રેજીમાં કરો".
+
+**Commands need [Ollama](https://ollama.com) running** (unlike dictation, which works without it): if it is not
+reachable when `python -m vaani dictate` starts, commands are disabled and dictation keeps working normally. A
+command that fails (LLM unavailable, a bad/empty reply, or a result that loses a number/URL/e-mail or looks
+translated into the wrong script) leaves your selection untouched -- nothing is ever pasted over it on failure.
+
+Options: `--command-hotkey` (override the chord), `--no-commands` (disable the command hotkey entirely).
+Nothing to configure for the five-fixed-instruction, no-hotkey check of the command pipeline itself:
+`python tests/live_commands.py`.
+
 ## Configuration
 
 Environment variables (PowerShell: `$env:NAME="value"`).

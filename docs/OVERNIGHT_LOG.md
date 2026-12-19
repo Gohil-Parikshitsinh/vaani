@@ -6,7 +6,7 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
 
 ## Phases
 - [x] P0 CI on Windows
-- [ ] P3 Voice edit commands (3A done, 3B/3C/3D pending)
+- [x] P3 Voice edit commands (3A, 3B, 3C, 3D all done)
 - [ ] P4 Benchmark harness
 - [ ] P5 Local backend service
 - [ ] P6 Desktop app (Tauri + React)
@@ -131,3 +131,69 @@ section RESUME). Baseline before any work: 488 unittest tests passed, 8 skipped;
   which 3D's spec already treats uniformly ("select text first" error beep); the exclude
   -from-history re-write step adds one extra clipboard open/close cycle (a few ms) that has
   not been measured live. Push: see the "P3C: selection capture" commit for the push result.
+
+## P3D: app integration (Phase 3 complete)
+- [x] `vaani/desktop/app.py`, `tests/test_desktop_app.py`, `tests/live_commands.py`, `README.md`
+  (Commands section), `CLAUDE.md` (Layout/Status), `docs/DECISIONS.md`: done (commit hash: see
+  this commit, "P3D: app integration (Phase 3 complete)"), +11 tests (633 total unittest tests
+  passing, 10 skipped -- same 10 as baseline, no new skips), `python tests/test_intent.py` and
+  `test_chat.py` OK.
+- `DictationApp` now has a second chord-driven flow alongside dictation, sharing the one
+  `DictationSession`: PRESS on "command" -> `WindowsSelection.copy_selection()` (error beep +
+  "select text first" if `None`, nothing started) -> `session.begin(profile="verbatim")`
+  (confirmed, not assumed, that this profile's `use_llm=False` short-circuits
+  `PostProcessor.process()` before the LLM is ever considered -- see
+  `vaani/dictation/profiles.py`/`postprocess.py`) -> audio capture, exactly like the dictate
+  chord. RELEASE -> `session.end()` -> (empty instruction: error beep, stop here) ->
+  `interpret()` -> working beep (new `_WinsoundBeeper.working()`/`_NullBeeper.working()`, 550 Hz,
+  see docs/DECISIONS.md) -> `CommandTransformer.apply(command, selected_text)` -> `ok=True`:
+  paste over the selection via the existing `TextInjector`; `ok=False`: error beep, selection
+  left untouched (never pasted). One summary log line per command with kind, ok/fail,
+  selection/stt/transform/paste timings and result length. CANCEL during instruction capture:
+  `session.cancel()`, selection left untouched, same as dictation's own cancel.
+- `python -m vaani dictate` gets `--command-hotkey` (overrides `settings.command_hotkey`) and
+  `--no-commands`. A new `_build_commands()` helper wires up `WindowsSelection` +
+  `CommandTransformer` and checks Ollama reachability (`OllamaLLM(...).available()`, the same
+  check `build_session()` already does for dictation's own LLM, run again here because
+  `build_session()` does not expose the LLM object it built internally) -- commands are
+  disabled with a printed reason ("Ollama not running" / "disabled (--no-commands)") while
+  dictation keeps working fully either way.
+- `tests/test_desktop_app.py`: replaced 3A's `CommandChordNoOpTests` (superseded -- the no-op
+  described there is now real behavior) with `CommandChordDisabledTests` (commands disabled by
+  default/explicitly, dictate chord unaffected), `CommandChordFullCycleTests` (full press
+  -> selection -> instruction capture with a real but never-called dictation-side `FakeLLM`
+  (proving the verbatim/no-LLM behavior) -> interpret -> transform via a separate `FakeLLM` ->
+  paste; empty selection; transform failure leaves the selection untouched; cancel during
+  capture; press-while-dictating is ignored) and `CommandCliTests` (`--command-hotkey`/
+  `--no-commands` parsing, `_build_commands()`'s three outcomes via `mock.patch` on
+  `OllamaLLM.available`). Every existing dictate-chord test in the file is unmodified and still
+  passes.
+- `tests/live_commands.py`: a guided, no-hotkey owner script -- shows a sample paragraph,
+  counts down so the owner can select it in Notepad, captures the selection once via the real
+  `WindowsSelection`, then runs five fixed instructions (one per the kinds that most clearly
+  show in output: rewrite/translate/summarize/fix_grammar/bullets) through the real
+  `interpret()`/`CommandTransformer` and prints each result (or failure reason) and its timing,
+  without pasting anything back -- the hotkey-driven paste step is what
+  `python -m vaani dictate` itself exercises. `--help` safe (no Win32/network import before
+  argument parsing), same pattern as `tests/live_selection.py`.
+- Decisions recorded in `docs/DECISIONS.md`: the new `working()` beeper tone (550 Hz, not in
+  the part file's described beeper interface); empty captured instruction short-circuits
+  before `interpret()`/`apply()` rather than sending a vague LLM call; `--no-commands`/Ollama
+  -unavailable disables the command flow at the `DictationApp` layer (the no-op the chord
+  already had in 3A), not by un-registering the chord in `WindowsHotkeyListener` (out of this
+  part's files).
+- Risks/open questions for review: this is the first place two different chords drive the
+  *same* `DictationSession`/audio/injector stack through two different code paths (`_on_press`/
+  `_on_release`/`_on_cancel` vs `_on_command_press`/`_on_command_release`/`_on_command_cancel`)
+  -- worth a close look at `_State`/`_command_ctx` transitions for any path where a stray event
+  (e.g. a RELEASE for one chord arriving while `_state` reflects the other) could leave
+  `_command_ctx` stale or the session active without a matching UI state; also the interaction
+  between `MultiChordHotkeyRouter`'s "only one chord active at a time" guarantee (3A, a
+  different file) and `DictationApp`'s own defensive `_state is not _State.IDLE` guards, which
+  are the only thing stopping an overlap if that guarantee were ever violated or bypassed by a
+  test/fake. None of this is exercised on real Win32 timing (SendInput for Ctrl+C racing with
+  a key-up event, exact clipboard-sequence-number timing under real OS scheduling) -- fakes
+  cannot catch that class of bug. Full command flow (select text, hold Right Alt, speak an
+  instruction, release) has not been run live yet.
+- Phase 3 (3A-3D) is now fully done. Push: see the "P3D: app integration (Phase 3 complete)"
+  commit for the push result.

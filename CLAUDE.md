@@ -32,14 +32,21 @@ tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictatio
 vaani/desktop/: interfaces.py (HotkeyListener, TextInjector, ForegroundAppProvider, AudioSource Protocols;
   HotkeyEvent, InjectMethod, AppInfo, InjectResult; DesktopError/HotkeyError/InjectError/AudioError),
   settings.py (DesktopSettings), win32.py (shared INPUT/KEYBDINPUT ctypes structs, used by hotkey.py and
-  inject.py), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener), inject.py (utf16_units,
-  plan_injection, build_key_events, chunk, WindowsInjector), window.py (exe_from_path, resolve_uwp,
-  app_profile, WindowsForegroundApp), audio.py (FrameAssembler, StreamResampler, PrerollGate,
-  resolve_device, MicrophoneSource), app.py (DictationApp, main -- `python -m vaani dictate`, joins 2B-2E with
-  the `DictationSession` pipeline). Win32/ctypes.windll and sounddevice only touched inside functions.
+  inject.py), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener, MultiChordHotkeyRouter --
+  "dictate" + "command" chords), inject.py (utf16_units, plan_injection, build_key_events, chunk,
+  WindowsInjector), window.py (exe_from_path, resolve_uwp, app_profile, WindowsForegroundApp), audio.py
+  (FrameAssembler, StreamResampler, PrerollGate, resolve_device, MicrophoneSource), selection.py
+  (WindowsSelection.copy_selection() -- Ctrl+C + clipboard capture of the current selection, Phase 3C),
+  app.py (DictationApp, main -- `python -m vaani dictate`, joins 2B-2E with the `DictationSession` pipeline
+  for dictation, and (Phase 3D) 3B/3C for the "command" chord's voice edit flow). Win32/ctypes.windll and
+  sounddevice only touched inside functions.
+vaani/commands/: __init__.py, interpret.py (Command, CommandKind, interpret -- rule-based EN/HI/GU
+  instruction classifier, Phase 3B), transform.py (CommandTransformer, TransformResult -- LLM-only, no
+  rule-based fallback, Phase 3B). Pure: no Windows/hotkey/audio/onnxruntime/faster_whisper imports.
 tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inject.py, test_desktop_window.py,
-  test_desktop_audio.py, test_desktop_app.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py,
-  live_audio.py (owner-run live checks for the desktop layer)
+  test_desktop_audio.py, test_desktop_app.py, test_desktop_selection.py, test_commands_interpret.py,
+  test_commands_transform.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py, live_audio.py,
+  live_selection.py, live_commands.py (owner-run live checks for the desktop layer and voice commands)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 .github/workflows/ci.yml (Windows + Linux CI)   requirements-dev.txt (test-only deps)   docs/CI.md,
 docs/OVERNIGHT_LOG.md, docs/DECISIONS.md (overnight autonomous run: progress log and judgment calls)
@@ -55,11 +62,21 @@ capture, and `DictationApp`/`python -m vaani dictate` joining them with the `Dic
 tested end to end on the owner's Windows PC with `--no-llm` (two live bugs found and fixed: the Start-menu
 mask, a controller backlog that defeated streaming).
 Overnight autonomous run (branch `overnight`, see docs/OVERNIGHT_LOG.md for live progress): P0 CI on Windows
-done (GitHub Actions: Windows + Linux jobs run the full suite and both CLIs' `--help` on every push/PR to
-overnight/dev/main). Next: P3 voice edit commands, P4 benchmark, P5 backend, P6 desktop app, P7 polish, in
-that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining Phase-2 live checks (not
-urgent): Hindi/Gujarati dictation quality, long text (paste path), admin windows. Update this status after
-each phase.
+done. Phase 3 (voice edit commands, 3A-3D) done: a second "command" hotkey chord (default Right Alt, hold
+mode) alongside dictation's; `vaani/commands/` classifies a spoken instruction (rewrite/shorten/expand/
+fix-grammar/translate/summarize/bullets/custom, EN/HI/GU) and applies it via Ollama with guardrails (no
+rule-based fallback -- commands need the LLM, unlike dictation); `WindowsSelection.copy_selection()` captures
+the current selection via a synthetic Ctrl+C and the clipboard; `DictationApp` joins all of it -- PRESS
+copies the selection then records the instruction into the same `DictationSession` (profile "verbatim", so
+the instruction capture itself never calls the LLM), RELEASE interprets/transforms/pastes the result over the
+selection (or leaves it untouched and beeps on failure). `--command-hotkey`/`--no-commands` CLI options;
+commands are disabled with a printed reason (dictation keeps working) if Ollama is not reachable at startup.
+All logic unit-tested on Linux with fakes; not yet run live on Windows. Next: P4 benchmark, P5 backend, P6
+desktop app, P7 polish, in that order -- see docs/prompts/30-OVERNIGHT-MASTER.md and docs/PLAN.md. Remaining
+live checks (not urgent): Phase 2's Hindi/Gujarati dictation quality, long text (paste path), admin windows;
+Phase 3's `tests/live_selection.py`, `tests/live_commands.py`, and the full hotkey-driven command flow
+(select text, hold the command hotkey, speak an instruction) in a real app. Update this status after each
+phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

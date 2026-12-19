@@ -19,8 +19,9 @@ from unittest import mock
 import numpy as np
 
 from tests.desktop_fakes import FakeAudioSource, FakeForegroundApp, FakeHotkey, FakeInjector
-from tests.fakes import FakeClock, FakeTranscriber, FakeVAD
+from tests.fakes import FakeClock, FakeLLM, FakeTranscriber, FakeVAD
 
+from vaani.commands import CommandTransformer
 from vaani.desktop.app import DictationApp, _NullBeeper
 from vaani.desktop.interfaces import AppInfo, AudioError, HotkeyEvent, InjectError, InjectMethod, InjectResult
 from vaani.desktop.settings import DesktopSettings
@@ -66,12 +67,18 @@ class RecordingSession(DictationSession):
 
 
 def _make_session(
-    *, vad_script: list[float] | None = None, transcriber_script=("hello world",)
+    *,
+    vad_script: list[float] | None = None,
+    transcriber_script=("hello world",),
+    llm=None,
 ) -> RecordingSession:
     config = DictationConfig()
     vad = FakeVAD(vad_script if vad_script is not None else _speech_vad_script())
     transcriber = FakeTranscriber(list(transcriber_script))
-    postprocessor = PostProcessor(None, config=config, dictionary=None, clock=FakeClock())
+    # `llm`, when given, lets a test prove a "verbatim"-profile utterance (the command
+    # instruction capture) never calls it -- PostProcessor(None, ...) alone would prove
+    # nothing, since there'd be no LLM to call in the first place.
+    postprocessor = PostProcessor(llm, config=config, dictionary=None, clock=FakeClock())
     return RecordingSession(
         vad=vad,
         transcriber=transcriber,
@@ -80,6 +87,24 @@ def _make_session(
         dictionary=None,
         clock=FakeClock(step=0.001),
     )
+
+
+class FakeSelection:
+    """3D test double for `vaani.desktop.selection.WindowsSelection`: `copy_selection()`
+    returns the next scripted value (or re-raises a scripted exception) and records every
+    call's `timeout_s`."""
+
+    def __init__(self, scripted: list[str | None] | None = None, *, raises: Exception | None = None) -> None:
+        self._scripted = list(scripted) if scripted is not None else [None]
+        self._raises = raises
+        self.calls: list[float] = []
+
+    def copy_selection(self, timeout_s: float = 0.6) -> str | None:
+        self.calls.append(timeout_s)
+        if self._raises is not None:
+            raise self._raises
+        index = min(len(self.calls) - 1, len(self._scripted) - 1)
+        return self._scripted[index]
 
 
 def _wait_until(predicate, timeout: float = 2.0, interval: float = 0.01) -> bool:
@@ -151,6 +176,7 @@ class _AppHarness:
         self.session = overrides.get("session") or _make_session(
             vad_script=overrides.get("vad_script"),
             transcriber_script=overrides.get("transcriber_script", ("hello world",)),
+            llm=overrides.get("llm"),
         )
         self.hotkey = overrides.get("hotkey") or FakeHotkey()
         self.audio = overrides.get("audio") or FakeAudioSource(frames=overrides.get("frames", []))
@@ -159,6 +185,10 @@ class _AppHarness:
             overrides.get("apps", [_default_app_info()])
         )
         self.settings = overrides.get("settings") or DesktopSettings()
+        # 3D: absent by default, so every pre-3D test keeps exercising "commands disabled"
+        # (DictationApp itself treats commands as unavailable without both of these).
+        self.selection = overrides.get("selection")
+        self.command_transformer = overrides.get("command_transformer")
         self.app = DictationApp(
             self.session,
             self.hotkey,
@@ -166,6 +196,10 @@ class _AppHarness:
             self.injector,
             self.foreground,
             self.settings,
+            selection=self.selection,
+            command_transformer=self.command_transformer,
+            commands_enabled=overrides.get("commands_enabled", True),
+            commands_disabled_reason=overrides.get("commands_disabled_reason"),
             beeper=_NullBeeper(),
             log=self.logs.append,
         )
@@ -351,26 +385,43 @@ class FullCycleTests(unittest.TestCase):
         harness.session.close()
 
 
-class CommandChordNoOpTests(unittest.TestCase):
-    """3A: the hotkey layer now reports a chord name, and DictationApp must not break when it
-    is something other than "dictate" -- but the actual command behavior is 3D's job, so a
-    command-chord PRESS/RELEASE here does nothing but log it."""
+class CommandChordDisabledTests(unittest.TestCase):
+    """3D: without a selection-capturer and a command transformer wired up (the default --
+    matching `--no-commands` or "Ollama not running" at startup), a command-chord PRESS/
+    RELEASE must do nothing but log why, exactly like 3A's placeholder did, and dictation
+    on the "dictate" chord must be entirely unaffected."""
 
-    def test_command_chord_press_and_release_are_logged_and_otherwise_inert(self) -> None:
+    def test_command_chord_press_is_logged_and_otherwise_inert_when_disabled(self) -> None:
         harness = _AppHarness(self)
         harness.start()
         try:
             harness.hotkey.fire(HotkeyEvent.PRESS, "command")
-            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command hotkey press")))
-            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
-            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command hotkey release")))
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("commands disabled")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")  # stray release: no-op
         finally:
             harness.stop()
 
         self.assertEqual(harness.injector.calls, [])  # no dictation/injection happened
         self.assertEqual(harness.session.begin_calls, 0)
 
-    def test_dictate_chord_still_works_normally_alongside_command_noop(self) -> None:
+    def test_disabled_reason_is_reported(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["some text"]),
+            command_transformer=CommandTransformer(FakeLLM([])),
+            commands_enabled=False,
+            commands_disabled_reason="Ollama not running",
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("Ollama not running")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.session.begin_calls, 0)
+
+    def test_dictate_chord_still_works_normally_alongside_disabled_commands(self) -> None:
         harness = _AppHarness(
             self,
             apps=[AppInfo(exe="code.exe", title="VS Code", pid=1, elevated=False)],
@@ -378,8 +429,8 @@ class CommandChordNoOpTests(unittest.TestCase):
         )
         harness.start()
         try:
-            harness.hotkey.fire(HotkeyEvent.PRESS, "command")  # no-op, ignored
-            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")  # no-op, ignored
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")  # disabled, ignored
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")  # disabled, ignored
             harness.hotkey.fire(HotkeyEvent.PRESS)  # default chord: "dictate"
             harness.hotkey.fire(HotkeyEvent.RELEASE)
             self.assertTrue(_wait_until(lambda: harness.injector.calls))
@@ -389,6 +440,179 @@ class CommandChordNoOpTests(unittest.TestCase):
         self.assertEqual(len(harness.injector.calls), 1)
         text, _app = harness.injector.calls[0]
         self.assertEqual(text, "hello world")
+
+
+class CommandChordFullCycleTests(unittest.TestCase):
+    """3D: the real command flow -- copy selection, capture the spoken instruction with the
+    LLM-free "verbatim" profile, interpret() it, run it through CommandTransformer, and paste
+    the result over the selection (or leave it untouched on failure)."""
+
+    def test_full_cycle_pastes_transformed_text_over_the_selection(self) -> None:
+        session_llm = FakeLLM(["THIS MUST NOT BE CALLED"])
+        command_llm = FakeLLM(['{"text": "Hello there, needs fixing."}'])
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["Hello there needs fixing"]),
+            command_transformer=CommandTransformer(command_llm, timeout_s=5),
+            llm=session_llm,
+            transcriber_script=("make this more formal",),
+            frames=_frames(len(_speech_vad_script())),
+            apps=[AppInfo(exe="notepad.exe", title="Notepad", pid=1, elevated=False)],
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.injector.calls))
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command summary")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(len(harness.injector.calls), 1)
+        text, app = harness.injector.calls[0]
+        self.assertEqual(text, "Hello there, needs fixing.")
+        self.assertEqual(app.exe, "notepad.exe")
+
+        # verbatim profile: the instruction capture never touched the dictation-side LLM.
+        self.assertEqual(session_llm.calls, [])
+        # the command transform step did call its own (separate) LLM, with the selection
+        # (not the instruction) as the text to transform.
+        self.assertEqual(len(command_llm.calls), 1)
+        user_messages = [m["content"] for m in command_llm.calls[0] if m["role"] == "user"]
+        self.assertIn("Hello there needs fixing", user_messages)
+
+        self.assertTrue(harness.has_log_containing("command heard (rewrite)"))
+        self.assertEqual(harness.session.begin_calls, 1)
+
+    def test_empty_selection_errors_without_starting_anything(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection([None]),
+            command_transformer=CommandTransformer(FakeLLM([])),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("select text first")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.session.begin_calls, 0)
+        self.assertEqual(harness.injector.calls, [])
+
+    def test_transform_failure_leaves_selection_untouched(self) -> None:
+        command_llm = FakeLLM(["not valid json"])
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["some text"]),
+            command_transformer=CommandTransformer(command_llm, timeout_s=5),
+            transcriber_script=("translate this to hindi",),
+            frames=_frames(len(_speech_vad_script())),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command failed")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.injector.calls, [])  # never pasted
+        self.assertTrue(harness.has_log_containing("bad_json"))
+
+    def test_cancel_during_instruction_capture_leaves_selection_untouched(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["some text"]),
+            command_transformer=CommandTransformer(FakeLLM([])),
+            frames=_frames(5),  # no segment auto-closes; CANCEL ends it instead
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.CANCEL, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command cancelled")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.injector.calls, [])
+
+    def test_press_while_dictating_is_ignored(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["some text"]),
+            command_transformer=CommandTransformer(FakeLLM([])),
+            frames=[],  # dictate-chord segment never auto-closes
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS)  # dictate chord
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("dictating...")))
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")  # ignored: already recording
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("press ignored")))
+            harness.hotkey.fire(HotkeyEvent.CANCEL)  # clean up the open dictation
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("cancelled")))
+        finally:
+            harness.stop()
+
+        self.assertEqual(harness.session.begin_calls, 1)
+
+
+class CommandCliTests(unittest.TestCase):
+    """`--command-hotkey`/`--no-commands` parsing, and `_build_commands()`'s Ollama
+    reachability gate (same check `build_session()` already does for dictation's own LLM,
+    just run again since `build_session()` does not expose the LLM object it built)."""
+
+    def test_parser_accepts_command_hotkey_and_no_commands(self) -> None:
+        from vaani.desktop.app import _build_arg_parser
+
+        args = _build_arg_parser().parse_args(["--command-hotkey", "ctrl+alt", "--no-commands"])
+        self.assertEqual(args.command_hotkey, "ctrl+alt")
+        self.assertTrue(args.no_commands)
+
+    def test_defaults_leave_command_hotkey_unset_and_commands_enabled(self) -> None:
+        from vaani.desktop.app import _build_arg_parser
+
+        args = _build_arg_parser().parse_args([])
+        self.assertIsNone(args.command_hotkey)
+        self.assertFalse(args.no_commands)
+
+    def test_no_commands_flag_skips_the_ollama_check_entirely(self) -> None:
+        from vaani.desktop.app import _build_arg_parser, _build_commands
+
+        args = _build_arg_parser().parse_args(["--no-commands"])
+        with mock.patch("vaani.dictation.ollama_client.OllamaLLM.available") as available:
+            selection, transformer, enabled, reason = _build_commands(args, DesktopSettings(), DictationConfig())
+        available.assert_not_called()
+        self.assertIsNone(selection)
+        self.assertIsNone(transformer)
+        self.assertFalse(enabled)
+        self.assertIn("--no-commands", reason)
+
+    def test_ollama_unavailable_disables_commands_with_reason(self) -> None:
+        from vaani.desktop.app import _build_arg_parser, _build_commands
+
+        args = _build_arg_parser().parse_args([])
+        with mock.patch("vaani.dictation.ollama_client.OllamaLLM.available", return_value=False):
+            selection, transformer, enabled, reason = _build_commands(args, DesktopSettings(), DictationConfig())
+        self.assertIsNotNone(selection)  # selection capture itself needs no Ollama
+        self.assertIsNone(transformer)
+        self.assertFalse(enabled)
+        self.assertEqual(reason, "Ollama not running")
+
+    def test_ollama_available_enables_commands(self) -> None:
+        from vaani.desktop.app import _build_arg_parser, _build_commands
+
+        args = _build_arg_parser().parse_args([])
+        with mock.patch("vaani.dictation.ollama_client.OllamaLLM.available", return_value=True):
+            selection, transformer, enabled, reason = _build_commands(args, DesktopSettings(), DictationConfig())
+        self.assertIsNotNone(selection)
+        self.assertIsInstance(transformer, CommandTransformer)
+        self.assertTrue(enabled)
+        self.assertIsNone(reason)
 
 
 class MainRoutingTests(unittest.TestCase):
