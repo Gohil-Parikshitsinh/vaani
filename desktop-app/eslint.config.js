@@ -39,6 +39,10 @@ export default tseslint.config(
       "@typescript-eslint/no-unsafe-member-access": "off",
       "@typescript-eslint/no-unsafe-argument": "off",
       "@typescript-eslint/no-unsafe-call": "off",
+      // `expect(fakeClient.someMethod).toHaveBeenCalledWith(...)` is the standard vitest mock
+      // assertion shape; `fakeClient.someMethod` is a `vi.fn()`, never a real bound instance
+      // method, so there is no real "lost `this`" risk here for this rule to catch.
+      "@typescript-eslint/unbound-method": "off",
     },
   },
 );

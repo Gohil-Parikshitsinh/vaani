@@ -1043,3 +1043,36 @@ Several judgment calls while scaffolding `desktop-app/`:
 Why safest/simplest to change later: all are either reversible dependency-version pins
 (bump later, same `package.json` shape) or a file layout/fallback order that only adds
 seams for 6B/6C, changing nothing either part is required to keep.
+
+## 2026-12-19 -- P6B: dictionary data gaps, immediate-patch settings, Whisper-model select
+- **Dictionary learned/manual split and language-scoped removal**: `GET /dictionary` only
+  returns `{"terms": [string]}` (no `source`/`language` per term), and `Dictionary.
+  remove(term, language=None)` only matches rows with `language IS NULL` (not "any
+  language"). Decision: show one flat, unsplit list rather than fabricate a learned/manual
+  distinction the data doesn't support, and pass the active language filter through to
+  removal, telling the user to filter-and-retry if an unfiltered removal 404s. Alternative
+  considered: silently try removal with no language and swallow a 404 -- rejected, since
+  that would look like "nothing happened" rather than explaining why.
+- **Settings patches immediately per field**, not behind a single "Save" button: matches
+  `PATCH /settings`'s own unit of change (one call, one `needs_restart` answer, one set of
+  field-level validation errors) more directly than batching edits client-side first.
+  Alternative: a Save button queuing one combined PATCH -- rejected as extra state to keep
+  in sync with the backend's own authoritative `needs_restart` response for not much UX
+  benefit at this app's size.
+- **`whisper_model` offered as a `<select>` of the conventional Whisper sizes** (tiny/
+  base/small/medium/large-v3) even though the backend validates it only as a non-empty
+  string (no fixed enum) -- a better default UX than a free-text field, while still
+  sending a plain string patch so any value the backend would accept continues to work.
+- **Mic-level meter normalized against a fixed constant (peak int16 RMS / 4000)**: `/events`'s
+  `mic_level` is intentionally undocumented/uncalibrated (docs/API.md just says "peak
+  int16 frame RMS"), so this is a rough visual bar, clearly not a calibrated meter --
+  revisit the constant if real mic levels in practice clip it or never move it. This is
+  cosmetic only; the dictation pipeline itself never reads what this bar shows.
+- **Built the "test speed" button's WAV fixture client-side** (`src/api/wav.ts`, a 44-byte
+  RIFF/WAVE header writer) rather than shipping a binary fixture file, per the part spec's
+  own instruction -- keeps the repo free of a committed binary for a trivial, fully
+  reproducible silent clip.
+Why safest/simplest to change later: none of these choices touch the backend contract --
+the dictionary gaps are backend facts documented rather than papered over (fixable later
+by extending `GET /dictionary`'s response shape, a backend change, not a frontend one),
+and the settings/UI choices are presentational, changeable without touching `vaani/server/`.

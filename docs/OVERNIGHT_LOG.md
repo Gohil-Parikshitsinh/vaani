@@ -1131,3 +1131,32 @@ typescript-eslint `recommendedTypeChecked`), Vitest + Testing Library.
   `git status`/`git add -A -n desktop-app/` confirm nothing outside `desktop-app/` was
   touched and `node_modules`/`dist`/`src-tauri/target` are correctly gitignored (47 files
   staged, no stray build output).
+
+## 6B: screens -- done
+Home (status pill, live mic-level meter off the `/events` WS `mic_level` stream, hotkey
+reminder read from `/settings`, language/LLM/pause toggles, last-5 history with copy +
+path badges), Settings (hotkey/mode/mic/language/Whisper-model/LLM/commands/beeps/
+history fields, per-app tone-override table, restart-needed banner wired to `PATCH
+/settings`'s `needs_restart`, a "test speed" button that builds a silent WAV client-side
+with a new hand-rolled `src/api/wav.ts` and times `/transcribe-file`, and a disabled
+"Start with Windows" toggle with a `TODO(6C)` comment), Dictionary (flat list -- see data
+gap below --, search/add/remove), History (search/delete-one/clear-all/copy), About
+(version/backend state/LLM+commands availability, a disabled "Open log folder" button
+with a `TODO(6C)` comment, and a WAV-upload test-without-a-mic flow). `App.tsx` rewritten
+with a session-bootstrap flow (`discoverSession()`, a plain paste-token connect form for
+browser-dev mode) and a sidebar nav switching the 5 screens; two new shared components
+(`Toggle`, `Field`) alongside 6A's `Button`/`Card`/`StatusPill`.
+
+Two real backend-data gaps found and handled honestly rather than faked: (1) `GET
+/dictionary` returns only a flat `{"terms": [...]}` array, no per-term `source`/
+`language` back, so the UI shows one flat list with no learned/manual badges; (2)
+`Dictionary.remove(term, language=None)` only matches rows where `language IS NULL`, not
+"any language" -- so removing a term without an active language filter can 404 even when
+a term with that name exists under a specific language; the UI passes the active filter
+through as the removal's language and tells the user to filter by language and retry if
+an unfiltered removal 404s, rather than silently failing or guessing a language.
+
+Verified independently by the orchestrator: `npm run typecheck`/`lint` 0 errors, `npm
+test` 83/83 passed (15 files; up from 6A's 40/7), `npm run build` succeeds. `git status`
+confirms `desktop-app/src-tauri/` untouched (6C's exclusive area) and no file outside
+`desktop-app/` touched. No new npm dependencies added.

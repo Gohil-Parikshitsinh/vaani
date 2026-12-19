@@ -1,0 +1,69 @@
+.vaani-history {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+}
+
+.vaani-history__toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.vaani-history__toolbar .vaani-field {
+  margin-bottom: 0;
+  flex: 1;
+  min-width: 200px;
+}
+
+.vaani-history__error {
+  color: var(--color-status-error);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.vaani-history__empty {
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.vaani-history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.vaani-history__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.vaani-history__item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.vaani-history__meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.vaani-history__text {
+  margin: 0;
+  color: var(--color-text);
+}
+
+.vaani-history__actions {
+  display: flex;
+  gap: var(--space-2);
+}
