@@ -588,3 +588,109 @@ the hotkey listener or microphone stream at all.
 Why safest/simplest to change later: `RESTART_FIELDS` is one frozenset constant in
 `vaani/server/store.py`; 5B/5C can tighten or loosen it without touching `patch()`'s logic,
 which only ever does `key in RESTART_FIELDS`.
+
+## 2026-12-19 -- P5B: pause/resume is a wrapping layer around the hotkey listener, not a new DictationApp state
+The part file leaves it open whether "hotkey ignored while paused" means adding a pause
+concept to `DictationApp` itself or wrapping it from outside. Decision: `_PausableHotkey`
+(`vaani/server/engine.py`) wraps any real `HotkeyListener` (Win32 or `FakeHotkey` alike --
+`DictationApp` already depends only on the `HotkeyListener` Protocol, never a concrete
+class) and drops PRESS events before they ever reach `DictationApp`'s callback while
+`Engine.pause()` has set a shared flag; RELEASE/CANCEL are always forwarded, so pausing
+mid-dictation cannot strand `DictationApp` in `DICTATING`/`COMMAND_CAPTURING` with no way to
+end the utterance that was already running. `DictationApp`'s own `_State` enum (already
+used for the dictate/command chords) is untouched.
+Alternatives considered: (a) add a `paused` flag to `DictationApp` itself, checked in
+`_on_press`/`_on_command_press` -- rejected: `DictationApp` is explicitly out of 5B's file
+list except for the one `on_event` addition the part file calls out by name, and a second,
+unrelated state flag would be a much bigger change to a class three other phases (2F, 3D)
+already depend on working exactly as before; (b) drop ALL events (including RELEASE/CANCEL)
+while paused -- rejected, see the stranding risk above; (c) have `Engine.pause()` call
+`DictationApp.stop()`/rebuild on `resume()` -- rejected as far heavier (tears down and
+re-opens the microphone/hotkey hook) for a feature whose whole point is being lighter than
+`stop()`/`start()`.
+Why safest/simplest to change later: `_PausableHotkey` is one small, independently unit
+-tested class (`PausableHotkeyUnitTests` in `tests/test_server_engine.py`) with no
+dependency on `DictationApp`'s internals; if a future phase wants `DictationApp` to know
+about pausing directly instead, this wrapper can be deleted without touching `DictationApp`
+at all.
+
+## 2026-12-19 -- P5B: DictationApp's on_event hook is a new, app-level event vocabulary, not a re-wrap of DictationSession's
+`DictationSession` (1A-1G) already has its own `on_event` hook, emitting
+`SpeakingEvent`/`PartialEvent`/`FinalEvent`/`ErrorEvent` (`vaani/dictation/types.py`). 5B's
+part file says "DictationApp gets an optional on_event hook ... emitting: state changes,
+mic level ..., partial text, final result ..., command results, errors" -- partial text and
+final result are already covered by `DictationSession`'s own hook (which `DictationApp`
+never previously had a way to receive, since it is handed an already-built `session` whose
+`on_event` was never wired to anything -- see below). Decision: `DictationApp` gets exactly
+three NEW frozen dataclasses of its own (`StateEvent`, `MicLevelEvent`,
+`CommandResultEvent`, defined in `vaani/desktop/app.py`, same `type`-field-plus-`to_dict()`
+shape as `vaani.dictation.types`' events) for the three things only `DictationApp` itself
+knows about (which high-level state the controller is in; the live mic level; a voice-edit
+command's transform outcome) -- NOT a re-emission of `SpeakingEvent`/`PartialEvent`/
+`FinalEvent`. `Engine` (`vaani/server/engine.py`) gets the full picture the part file asks
+for by passing the *same* callback to both `DictationApp(on_event=...)` and
+`build_session(on_event=...)` when `real_factory` builds the session itself, so partial/
+final/speaking events flow through the pre-existing, already-tested `DictationSession`
+channel, and state/mic-level/command-result flow through the one new `DictationApp` channel
+-- two channels, one subscriber-facing fan-out (`Engine._on_app_event` tells them apart with
+`isinstance`).
+`StateEvent.state` is one of "idle"/"dictating"/"processing"/"stopped" -- a smaller
+vocabulary than `Engine.status()`'s own state enum (which adds "starting"/"paused"/
+"error", all Engine-level concepts `DictationApp` has no business knowing about).
+`COMMAND_CAPTURING` is deliberately mapped to the same "dictating" value as the dictate
+chord's own recording state (`Engine.status()` has no separate "command_capturing" value
+either) -- the part file's acceptance criteria never asked for the two chords to be
+distinguishable in `status()`, only in event payloads (`CommandResultEvent.kind` already
+identifies a command specifically).
+Alternatives considered: (a) have `DictationApp` forward `DictationSession`'s events itself
+(give `DictationApp` a `session.on_event`-like subscription internally) -- rejected as an
+unnecessary indirection: `Engine` already controls both construction calls in
+`real_factory`, so handing both the same callback is simpler and does not require
+`DictationApp` to know `DictationSession`'s event types at all; (b) name the new mic-level/
+state events the same as the session's (e.g. reuse `SpeakingEvent`) -- rejected, they mean
+different things (VAD speech/silence vs. controller state) and conflating them would make
+`isinstance` dispatch ambiguous.
+Why safest/simplest to change later: three small frozen dataclasses plus `_safe_emit`/
+`_emit_error` helper methods, all additive; every call site that already existed is
+unchanged when `on_event=None` (the default), confirmed by `tests/test_desktop_app.py`'s
+full 28-test suite passing unmodified.
+
+## 2026-12-19 -- P5B: FinalEvent's app-level history scope, and the missing foreground-app field
+`Engine._record_history()` calls `HistoryStore.add()` for every `FinalEvent` it sees,
+including a voice-edit command's own "verbatim" instruction-capture transcript (3D), not
+only ordinary dictation. `FinalEvent` (`vaani/dictation/types.py`, out of 5B's file list)
+carries no foreground-app field, so `app=None` is passed on every call.
+Decision: store every `FinalEvent` as-is rather than trying to filter command-instruction
+captures out, and accept the `app=None` gap rather than inventing a side-channel to thread
+the foreground app through to `Engine` for this part.
+Alternatives considered: (a) have `DictationApp` tag `FinalEvent`s somehow so `Engine` can
+tell a command instruction apart from a real dictation -- rejected, `FinalEvent` is defined
+in `vaani/dictation/types.py` (import-only for 5B) and `DictationSession` has no notion of
+"this utterance was a command instruction" to tag it with in the first place (profile=
+"verbatim" is the closest signal, and `Result`/`FinalEvent` do carry `path=CleanupPath.
+VERBATIM`, which 5C could filter on later if this turns out to matter); (b) have `Engine`
+track "the app that was current when the last StateEvent('dictating') fired" and attach it
+itself -- rejected as fragile (a race between the state event and the final event, on two
+different event-emitting code paths, for a field the spec did not explicitly ask this part
+to populate correctly).
+Why safest/simplest to change later: `_record_history()` is five lines; filtering by
+`result.path` or threading the foreground app through `StateEvent`/a new field later is a
+small, local change once 5C's actual needs are clearer.
+
+## 2026-12-19 -- P5B: Engine's error vs. stopped distinction
+The part file's `status()` shape names both "stopped" and "error" as possible states
+without saying how to tell apart a deliberate `stop()`/`restart()` from `DictationApp`
+giving up on its own (e.g. three consecutive microphone errors -- an existing Phase 2F
+behavior, `vaani/desktop/app.py`'s `_MAX_AUDIO_ERROR_STREAK`). Decision: `Engine` tracks its
+own `_stopping` flag, set only inside `Engine.stop()` before it joins the background
+thread; when `DictationApp.run()` returns on its own with `_stopping` still `False`, `Engine`
+reports `state="error"` (with `last_error` defaulted to a generic message if no more
+specific `ErrorEvent` already set one) instead of `"stopped"`.
+Alternatives considered: treating every `run()` return the same way ("stopped") --
+rejected, since 5C's UI/API consumers need to be able to tell "the user turned it off" apart
+from "the microphone died and the engine gave up", which is exactly the distinction P2's own
+`_MAX_AUDIO_ERROR_STREAK` design already cared about at the `DictationApp` layer.
+Why safest/simplest to change later: one boolean flag and one `if` in
+`Engine._start_and_run()`'s `else` branch; covered directly by
+`ErrorPathTests.test_three_consecutive_audio_errors_are_reported_as_an_engine_error` in
+`tests/test_server_engine.py`.

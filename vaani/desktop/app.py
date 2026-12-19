@@ -40,9 +40,13 @@ from vaani.desktop.settings import DesktopSettings
 import numpy as np
 
 from vaani.dictation.pipeline import DictationSession
-from vaani.dictation.types import FRAME_SAMPLES, SAMPLE_RATE
+from vaani.dictation.types import FRAME_SAMPLES, SAMPLE_RATE, ErrorEvent
 
 logger = logging.getLogger(__name__)
+
+# 5B: minimum gap between two consecutive MicLevelEvents, so a subscriber watching the
+# event stream is never flooded (at most 10/s while dictating/capturing a command).
+_MIC_LEVEL_MIN_INTERVAL_S = 0.1
 
 # How many consecutive utterances may fail on an audio error before the app gives up and
 # stops itself -- a disconnected/misbehaving device should not spin forever.
@@ -75,6 +79,57 @@ class _CommandContext:
 
     selected_text: str
     selection_ms: float
+
+
+# -- 5B event bus: an optional on_event hook, mirroring vaani.dictation.pipeline's own
+# SpeakingEvent/PartialEvent/FinalEvent/ErrorEvent pattern (frozen dataclass, a `type`
+# string field, a `to_dict()`), but for the three app-level things DictationSession itself
+# has no way to know about: which high-level state the controller is in (idle/dictating/
+# processing/stopped -- a no-op default when no subscriber cares), the live microphone
+# level while capturing, and the outcome of a voice-edit command's LLM transform. Defined
+# here, not in vaani/dictation/types.py, since they describe DictationApp's own state, not
+# the dictation pipeline's. ----------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class StateEvent:
+    """High-level controller state. `state` is one of "idle", "dictating" (recording --
+    used for both the dictate chord and the command chord's instruction capture, since
+    Engine's status() has no separate "command_capturing" state), "processing" (hotkey
+    released, STT/clean-up/LLM running), "stopped" (run() has returned)."""
+
+    state: str
+    type: str = dataclasses.field(default="state", init=False)
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "state": self.state}
+
+
+@dataclasses.dataclass(frozen=True)
+class MicLevelEvent:
+    """Peak frame RMS (int16 units) while dictating/capturing, throttled -- see
+    `_MIC_LEVEL_MIN_INTERVAL_S`."""
+
+    level: float
+    type: str = dataclasses.field(default="mic_level", init=False)
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "level": self.level}
+
+
+@dataclasses.dataclass(frozen=True)
+class CommandResultEvent:
+    """The outcome of one voice-edit command's `CommandTransformer.apply()` call (3D),
+    separate from the instruction's own FinalEvent (the verbatim-profile transcript,
+    emitted by DictationSession.end() like any other utterance)."""
+
+    kind: str
+    ok: bool
+    reason: str | None
+    type: str = dataclasses.field(default="command_result", init=False)
+
+    def to_dict(self) -> dict:
+        return {"type": self.type, "kind": self.kind, "ok": self.ok, "reason": self.reason}
 
 
 class _NullBeeper:
@@ -156,6 +211,7 @@ class DictationApp:
         beeper=None,
         log: Callable[..., None] = print,
         clock: Callable[[], float] = time.perf_counter,
+        on_event: Callable[[object], None] | None = None,
     ) -> None:
         self._session = session
         self._hotkey = hotkey
@@ -168,6 +224,11 @@ class DictationApp:
         self._beeper = beeper if beeper is not None else _default_beeper(settings)
         self._log = log
         self._clock = clock
+        # 5B: optional event-bus hook (Engine wraps this app on a background thread and
+        # fans these out to subscribers); None (the default) means nothing changes from
+        # before 5B -- every `_safe_emit` call below is then a no-op.
+        self._on_event = on_event
+        self._last_mic_emit_t = 0.0
 
         # 3D: commands additionally need both a selection-capturer and a transformer wired
         # up (neither is reachable on Linux/without Ollama) -- `commands_enabled=True` (the
@@ -195,6 +256,7 @@ class DictationApp:
         dictating, audio frames, on this one thread."""
         self._audio.open()
         self._hotkey.start(self._on_hotkey_event)
+        self._safe_emit(StateEvent("idle"))
         try:
             while not self._should_stop:
                 self._loop_once()
@@ -222,6 +284,23 @@ class DictationApp:
             self._session.close()
         except Exception:
             logger.exception("session.close() failed")
+        self._safe_emit(StateEvent("stopped"))
+
+    # -- 5B event bus ---------------------------------------------------------------------
+
+    def _safe_emit(self, event: object) -> None:
+        """Never let a subscriber's bug take down the controller loop -- same contract as
+        `DictationSession._safe_emit`. A no-op when no `on_event` was given (the pre-5B
+        default, so behavior is unchanged when nobody passes this argument)."""
+        if self._on_event is None:
+            return
+        try:
+            self._on_event(event)
+        except Exception:
+            logger.exception("on_event callback raised for %r; dropping it", event)
+
+    def _emit_error(self, code: str, message: str) -> None:
+        self._safe_emit(ErrorEvent(code=code, message=message))
 
     # -- hotkey callback (runs on the hotkey listener's own thread) ---------------------
 
@@ -291,6 +370,7 @@ class DictationApp:
                 frame = self._audio.read(timeout)
             except AudioError as exc:
                 self._log(f"audio error: {exc}")
+                self._emit_error("audio_error", str(exc))
                 self._abort_utterance_on_audio_error()
                 return
             if frame is None:
@@ -303,6 +383,10 @@ class DictationApp:
         level = float(np.sqrt(np.mean(np.square(frame.astype(np.float32))))) if len(frame) else 0.0
         if level > self._peak_level:
             self._peak_level = level
+        now = self._clock()
+        if now - self._last_mic_emit_t >= _MIC_LEVEL_MIN_INTERVAL_S:
+            self._last_mic_emit_t = now
+            self._safe_emit(MicLevelEvent(level))
         self._session.feed(frame)
 
     # -- event handlers -------------------------------------------------------------------
@@ -316,6 +400,7 @@ class DictationApp:
             self._session.begin(app=app.exe)
         except Exception as exc:
             self._log(f"could not start dictation: {exc}")
+            self._emit_error("begin_failed", str(exc))
             return
         try:
             self._audio.start_capture()
@@ -323,19 +408,23 @@ class DictationApp:
             self._log(f"audio error on start: {exc}")
             self._session.cancel()
             self._beeper.error()
+            self._emit_error("audio_start_failed", str(exc))
             self._note_utterance_outcome(audio_error=True)
             return
         self._current_app = app
         self._frames_fed = 0
         self._peak_level = 0.0
+        self._last_mic_emit_t = 0.0
         self._state = _State.DICTATING
         self._beeper.start()
+        self._safe_emit(StateEvent("dictating"))
         self._log(f"dictating... ({app.exe or 'unknown app'})")
 
     def _on_release(self) -> None:
         if self._state is not _State.DICTATING:
             return  # stray release (e.g. toggle-mode quirk); nothing to do
         release_t0 = self._clock()
+        self._safe_emit(StateEvent("processing"))
         audio_error = self._drain_captured_frames()
         try:
             self._audio.stop_capture()
@@ -348,9 +437,11 @@ class DictationApp:
             result = self._session.end()
         except Exception as exc:  # pragma: no cover - DictationSession.end() absorbs its own
             self._log(f"unexpected error ending dictation: {exc}")
+            self._emit_error("pipeline_error", str(exc))
             self._beeper.error()
             self._state = _State.IDLE
             self._current_app = None
+            self._safe_emit(StateEvent("idle"))
             self._note_utterance_outcome(audio_error=audio_error)
             return
 
@@ -363,9 +454,11 @@ class DictationApp:
                 inject_result = self._injector.inject(result.final_text, app=app)
             except InjectError as exc:
                 self._log(f"inject error: {exc}")
+                self._emit_error("inject_failed", str(exc))
                 self._beeper.error()
             except Exception as exc:  # pragma: no cover - defensive
                 self._log(f"unexpected inject error: {exc}")
+                self._emit_error("inject_failed", str(exc))
                 self._beeper.error()
             else:
                 inject_ms = (self._clock() - t_inject) * 1000.0
@@ -374,6 +467,7 @@ class DictationApp:
                     self._log("Admin window: text copied, press Ctrl+V")
                 elif inject_result.method is InjectMethod.FAILED:
                     self._beeper.error()
+                    self._emit_error("inject_failed", str(inject_result.error))
                     self._log(f"injection failed: {inject_result.error}")
 
         total_ms = (self._clock() - release_t0) * 1000.0
@@ -381,6 +475,7 @@ class DictationApp:
 
         self._state = _State.IDLE
         self._current_app = None
+        self._safe_emit(StateEvent("idle"))
         self._note_utterance_outcome(audio_error=audio_error)
 
     def _on_cancel(self) -> None:
@@ -391,6 +486,7 @@ class DictationApp:
             self._audio.stop_capture()
         except AudioError as exc:
             self._log(f"audio error on cancel: {exc}")
+            self._emit_error("audio_error", str(exc))
             audio_error = True
         try:
             self._session.cancel()
@@ -400,6 +496,7 @@ class DictationApp:
         self._log("cancelled")
         self._state = _State.IDLE
         self._current_app = None
+        self._safe_emit(StateEvent("idle"))
         self._note_utterance_outcome(audio_error=audio_error)
 
     # -- command ("voice edit") event handlers (3D) ----------------------------------------
@@ -417,6 +514,7 @@ class DictationApp:
             selected_text = self._selection.copy_selection()
         except Exception as exc:  # pragma: no cover - defensive; real impl never raises
             self._log(f"selection capture failed: {exc}")
+            self._emit_error("selection_failed", str(exc))
             self._beeper.error()
             return
         selection_ms = (self._clock() - t0) * 1000.0
@@ -437,6 +535,7 @@ class DictationApp:
             self._session.begin(profile="verbatim")
         except Exception as exc:
             self._log(f"could not start command dictation: {exc}")
+            self._emit_error("begin_failed", str(exc))
             self._beeper.error()
             return
         try:
@@ -445,15 +544,21 @@ class DictationApp:
             self._log(f"audio error on start: {exc}")
             self._session.cancel()
             self._beeper.error()
+            self._emit_error("audio_start_failed", str(exc))
             self._note_utterance_outcome(audio_error=True)
             return
 
         self._current_app = app
         self._frames_fed = 0
         self._peak_level = 0.0
+        self._last_mic_emit_t = 0.0
         self._command_ctx = _CommandContext(selected_text=selected_text, selection_ms=selection_ms)
         self._state = _State.COMMAND_CAPTURING
         self._beeper.start()
+        # 5B: COMMAND_CAPTURING is still "recording audio" from Engine's point of view --
+        # mapped to the same "dictating" state as the dictate chord (status() has no
+        # separate command-capturing state; see the StateEvent docstring above).
+        self._safe_emit(StateEvent("dictating"))
         self._log(f"command: selection captured ({len(selected_text)} chars); say the instruction...")
 
     def _on_command_release(self) -> None:
@@ -464,6 +569,7 @@ class DictationApp:
         assert ctx is not None  # set on every PRESS that reaches COMMAND_CAPTURING
 
         release_t0 = self._clock()
+        self._safe_emit(StateEvent("processing"))
         audio_error = self._drain_captured_frames()
         try:
             self._audio.stop_capture()
@@ -476,9 +582,11 @@ class DictationApp:
             result = self._session.end()
         except Exception as exc:  # pragma: no cover - DictationSession.end() absorbs its own
             self._log(f"unexpected error ending command instruction: {exc}")
+            self._emit_error("pipeline_error", str(exc))
             self._beeper.error()
             self._state = _State.IDLE
             self._current_app = None
+            self._safe_emit(StateEvent("idle"))
             self._note_utterance_outcome(audio_error=audio_error)
             return
 
@@ -489,6 +597,7 @@ class DictationApp:
             self._beeper.error()
             self._state = _State.IDLE
             self._current_app = None
+            self._safe_emit(StateEvent("idle"))
             self._note_utterance_outcome(audio_error=audio_error)
             return
 
@@ -508,12 +617,21 @@ class DictationApp:
             # uncaught exception reaching run()'s top-level loop would.
             transform_ms = (self._clock() - t_transform) * 1000.0
             self._log(f"unexpected command error: {exc}")
+            self._emit_error("command_failed", str(exc))
             self._beeper.error()
             self._state = _State.IDLE
             self._current_app = None
+            self._safe_emit(StateEvent("idle"))
             self._note_utterance_outcome(audio_error=audio_error)
             return
         transform_ms = (self._clock() - t_transform) * 1000.0
+        self._safe_emit(
+            CommandResultEvent(
+                kind=command.kind.value,
+                ok=transform_result.ok,
+                reason=None if transform_result.ok else transform_result.reason,
+            )
+        )
 
         paste_ms = 0.0
         if transform_result.ok:
@@ -522,9 +640,11 @@ class DictationApp:
                 inject_result = self._injector.inject(transform_result.text, app=app)
             except InjectError as exc:
                 self._log(f"paste error: {exc}")
+                self._emit_error("inject_failed", str(exc))
                 self._beeper.error()
             except Exception as exc:  # pragma: no cover - defensive
                 self._log(f"unexpected paste error: {exc}")
+                self._emit_error("inject_failed", str(exc))
                 self._beeper.error()
             else:
                 paste_ms = (self._clock() - t_paste) * 1000.0
@@ -533,6 +653,7 @@ class DictationApp:
                     self._log("Admin window: result copied, press Ctrl+V")
                 elif inject_result.method is InjectMethod.FAILED:
                     self._beeper.error()
+                    self._emit_error("inject_failed", str(inject_result.error))
                     self._log(f"paste failed: {inject_result.error}")
         else:
             # ok=False: never paste a failed/partial result -- the selection is left exactly
@@ -552,6 +673,7 @@ class DictationApp:
 
         self._state = _State.IDLE
         self._current_app = None
+        self._safe_emit(StateEvent("idle"))
         self._note_utterance_outcome(audio_error=audio_error)
 
     def _on_command_cancel(self) -> None:
@@ -563,6 +685,7 @@ class DictationApp:
             self._audio.stop_capture()
         except AudioError as exc:
             self._log(f"audio error on cancel: {exc}")
+            self._emit_error("audio_error", str(exc))
             audio_error = True
         try:
             self._session.cancel()
@@ -572,6 +695,7 @@ class DictationApp:
         self._log("command cancelled; selection left untouched")
         self._state = _State.IDLE
         self._current_app = None
+        self._safe_emit(StateEvent("idle"))
         self._note_utterance_outcome(audio_error=audio_error)
 
     # -- helpers --------------------------------------------------------------------------
@@ -601,6 +725,7 @@ class DictationApp:
         self._beeper.error()
         self._state = _State.IDLE
         self._current_app = None
+        self._safe_emit(StateEvent("idle"))
         self._note_utterance_outcome(audio_error=True)
 
     def _note_utterance_outcome(self, *, audio_error: bool) -> None:
@@ -609,6 +734,10 @@ class DictationApp:
             if self._audio_error_streak >= _MAX_AUDIO_ERROR_STREAK:
                 self._log(
                     f"{self._audio_error_streak} microphone errors in a row; stopping vaani dictate"
+                )
+                self._emit_error(
+                    "mic_disconnected",
+                    f"{self._audio_error_streak} microphone errors in a row; stopping",
                 )
                 self._should_stop = True
         else:

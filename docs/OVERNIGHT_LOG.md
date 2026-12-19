@@ -629,3 +629,93 @@ visible, not silent. Only the one defect above required a code change.
 - Nothing for the owner to test live yet (pure logic, no Win32/mic/network); the only
   owner-visible effect so far would be a `settings.json`/`history.db` file appearing
   under `%APPDATA%\Vaani` once 5B/5C/5D wire this store into `python -m vaani serve`.
+
+## P5B: engine wrapper
+- [x] `vaani/server/engine.py`, `tests/test_server_engine.py`, `vaani/desktop/app.py`
+  (`on_event` hook only -- see below): done, +31 tests (909 total unittest tests passing,
+  10 skipped -- same 10 as baseline, no new skips), `python tests/test_intent.py` OK. Ran
+  directly in the main checkout (branch `overnight`, commit `19791dd` at start), no other
+  agent in this directory, per 5A/5B's own "parallel" note (5A had already finished and
+  pushed by the time this part started, so this ran serially in practice).
+- `vaani/desktop/app.py`'s `DictationApp` had no `on_event` hook at all before this part
+  (confirmed by reading it fully first, as instructed) -- added one optional, keyword-only
+  `on_event: Callable[[object], None] | None = None` constructor parameter, a `_safe_emit`/
+  `_emit_error` helper pair (same never-raise contract as `DictationSession._safe_emit`),
+  and three new frozen dataclasses (`StateEvent`, `MicLevelEvent`, `CommandResultEvent`,
+  same `type`-field-plus-`to_dict()` shape as `vaani.dictation.types`' own events) emitted
+  at every meaningful state transition (idle/dictating/processing/stopped, both chords),
+  a throttled (`_MIC_LEVEL_MIN_INTERVAL_S = 0.1`, so at most 10/s) mic-level reading per
+  frame while capturing, every real error path (`begin()`/`start_capture()`/`inject()`/
+  `apply()`/selection failures, the mic-disconnected give-up), and one `CommandResultEvent`
+  per voice-edit command's transform outcome. `on_event=None` (the default) makes every
+  new call site a no-op -- confirmed, not assumed: `tests/test_desktop_app.py`'s full
+  28-test suite passes completely unmodified (no test in that file needed a single change).
+  See docs/DECISIONS.md's "P5B: DictationApp's on_event hook" entry for why these three
+  events are new rather than reusing `DictationSession`'s own `SpeakingEvent`/`PartialEvent`/
+  `FinalEvent`.
+- `Engine(settings_store, history_store, *, factory=real_factory)`: `start()`/`stop()`
+  (idempotent; `stop()` waits, bounded, for a `start()` whose `factory()` call is still in
+  flight -- e.g. still loading Whisper -- so a stop() that arrives mid-startup still
+  reaches the app it eventually builds) /`restart()` run `DictationApp.run()` on a
+  background thread; `status()` -> `{state, model, llm_available, commands_available,
+  last_error, mic}`, safe to call from any thread (one lock around every read/write; see
+  the FINAL REPORT for what is and is not covered). `state` is computed from three
+  layers: Engine's own lifecycle (`stopped`/`error`, e.g. the factory itself raising, or
+  `DictationApp.run()` returning on its own without `Engine.stop()` having been called --
+  see docs/DECISIONS.md's "P5B: Engine's error vs. stopped distinction"), the pause flag
+  (`paused`), and `DictationApp`'s own latest `StateEvent` (`starting`/`idle`/`dictating`/
+  `processing`) -- exactly the 7-value enum the part file specifies.
+- `pause()`/`resume()`: see docs/DECISIONS.md's "P5B: pause/resume is a wrapping layer"
+  entry -- `_PausableHotkey` wraps the real (or fake) `HotkeyListener` and drops PRESS
+  events (never RELEASE/CANCEL, so pausing mid-dictation cannot strand the app) while a
+  shared flag is set; `DictationApp` itself is completely unaware pausing exists.
+- Event bus: the *same* callback is passed to both `DictationApp(on_event=...)` and
+  `build_session(on_event=...)` by `real_factory`, so `Engine._on_app_event` sees both
+  channels (`isinstance`-dispatched) and fans every event out, as a `.to_dict()`'d plain
+  dict, to every `subscribe()`r's `_SubscriberQueue` -- a `collections.deque(maxlen=N)`
+  under a lock, whose own `append()` already drops the OLDEST item once full (never the
+  newest, never blocks) -- so a slow/absent subscriber can never block the engine thread.
+  Every `FinalEvent` is also stored via `HistoryStore.add()` (`app=None` for now -- see
+  docs/DECISIONS.md's "P5B: FinalEvent's app-level history scope" entry for why and the
+  gap this leaves for 5C/later).
+- `devices()`: `_list_input_devices()` does the real, lazy (never at module import time)
+  `sounddevice.query_devices()`/`sd.default.device` call; the filtering/default-tagging
+  logic itself is a separate pure function (`_devices_from_query`), unit-tested with
+  synthetic device lists so the real `sounddevice` import is never reached by any test
+  (`DevicesTests.test_sounddevice_is_never_imported_by_this_module` confirms this
+  directly, same style as the existing heavy-import subprocess checks elsewhere).
+- `real_factory` wires the real Win32/hardware/Ollama stack (hotkey wrapped in
+  `_PausableHotkey`, `MicrophoneSource`, `WindowsInjector`, `WindowsForegroundApp`,
+  `build_session()` for the real `DictationSession`, `WindowsSelection`/
+  `CommandTransformer` for commands) from an `effective()`-shaped settings dict, mirroring
+  `vaani/desktop/app.py`'s own `main()` -- never called by this part's tests (not callable
+  on Linux at all: `WindowsForegroundApp()` alone raises `RuntimeError` off Windows,
+  confirmed by hand before writing the tests), exactly like `main()` itself is not
+  directly unit-tested beyond its CLI-parsing helpers.
+- Decisions recorded in docs/DECISIONS.md (5 entries): the pause/resume wrapping-layer
+  choice; the on_event hook's three new event types vs. reusing DictationSession's own;
+  FinalEvent's history-storage scope and the missing foreground-app field; the
+  error-vs-stopped state distinction; (continuing 5A's numbering) none of this part
+  touched `vaani/server/store.py`.
+- Risks/open questions for 5C (the API server that will drive this Engine over HTTP/
+  WebSocket): (1) `status()`/`devices()` are safe from any thread (one lock, no I/O under
+  it beyond `SettingsStore.effective()`'s own file read, which has its own lock) -- but
+  `start()`/`stop()`/`restart()`/`pause()`/`resume()` are also safe to call from a
+  different thread than the engine's own background one by the same construction (they
+  only ever touch `self._lock`-guarded state plus the `DictationApp` object's own already-
+  thread-safe `stop()`), so 5C's request handlers can call them directly without their own
+  additional locking; (2) `stop()`'s bounded wait for a still-starting `factory()` call
+  (`_STOP_FACTORY_WAIT_S = 10.0`) is a polling loop, not a cancellation -- if Whisper model
+  loading itself takes longer than that, `stop()` gives up waiting and the app may still
+  start moments later with no further way to stop it from that `stop()` call (the next one
+  would catch it) -- untested against a real multi-second model load, only against fakes
+  that return instantly; (3) `FinalEvent.app` is always `None` (see DECISIONS.md) -- 5C's
+  history endpoint will need to either live with that gap or have a later part thread the
+  foreground app through; (4) `CommandResultEvent`/`StateEvent`/`MicLevelEvent` are new,
+  5B-only wire shapes with no API documentation yet -- that is 5D's job
+  (`docs/API.md`), not reinvented here; (5) `subscribe()`/`unsubscribe()`'s exact method
+  names and `Subscription` shape are this part's own invention (the spec only said "bounded
+  queues"), so 5C should treat them as provisional, not load-bearing, API.
+- Owner: nothing new to test live yet (pure logic plus fakes, no Win32/mic/network
+  reached); the first owner-visible effect of this part is once 5C/5D wire `Engine` into
+  `python -m vaani serve` and it can actually be started for real.
