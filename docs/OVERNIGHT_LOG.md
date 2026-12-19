@@ -1661,3 +1661,57 @@ independently confirmed complete and correct), but five findings worth recording
    test against.
 Re-verified after fix #1: full Python suite 1042 tests pass, `cargo check` in
 `desktop-app/src-tauri` still clean.
+
+## 7E: final docs, README, MORNING.md -- done
+`README.md` rewritten to the finished state: updated status banner and Status table
+(LLM clean-up/speed probe and wake-word rows no longer stale), a two-mode architecture
+diagram (voice-command mode vs. dictation+commands+backend+desktop-app, replacing the
+old "planned architecture" framing now that it's built), the Dictation section expanded
+with 7A's speed probe/`llm_min_words` and 7B's logging/privacy-gates/friendly-errors,
+Project structure rewritten to match the real module layout (pointing at `CLAUDE.md`'s
+own Layout section as the authoritative, kept-current version), a `python -m unittest
+discover` command added to Testing plus a CI summary, Known limitations expanded with
+every phase's real remaining live-check gaps (not just the original few), and a new
+Roadmap section. `CLAUDE.md`'s Status narrative updated for Phase 7 and the overnight
+run's own completion. `docs/PLAN.md` got a short status banner pointing at this log and
+`docs/MORNING.md` (kept as historical design rationale, not rewritten -- the task spec's
+"phases marked" is satisfied by that pointer plus this log already tracking real status
+phase-by-phase, rather than retrofitting checkmarks onto 2026's original size-estimate
+table).
+`docs/MORNING.md` (new): the owner's hand-off, in the order the phase spec asked for --
+what was built (one line per phase) and test/CI status; what was verified here (unit
+tests, both CI platforms, the desktop app's full Linux+Windows build) vs. what still
+needs his PC specifically; a ~10-minute quick check requiring no new installs (dictation,
+a voice-edit command, the backend + browser UI); a ~20-30 minute full-app check (building
+or downloading the CI-built installer, with specific things to actually pay attention to
+in the tray/overlay/shutdown behavior nothing in this sandbox could exercise); known
+issues and decisions (the two real desktop-app bugs the review found and fixed, the
+speed probe's real scope, the privacy design being convention- not framework-enforced,
+the unverified sidecar placement); and how to merge `overnight` into `dev` then `main`.
+Every command referenced was individually checked to exist and show `--help` (or the
+equivalent real output) in this sandbox before being included -- including discovering
+that `python -m vaani --help` is NOT a valid invocation (`--help` is treated as an
+unknown subcommand; the correct bare invocation is `python -m vaani` with no arguments
+at all), which was caught by actually running it rather than assumed from the file
+structure.
+Verified independently: full Python suite 1042 tests pass, `test_intent.py`/
+`test_chat.py` pass, desktop app's `npm run typecheck`/`lint`/`test` (90)/`build` all
+pass. Pushed as commit `e4760cf`; CI confirmed fully green on all three jobs
+(`python-windows`, `python-linux`, `desktop-app-windows`, the last one including a
+complete `npm run tauri build` + installer bundling on a real Windows runner) before
+calling the overnight run finished.
+
+# FINISH
+
+All seven phases (0, 3-7) are built, independently reviewed, fixed, and merged into this
+`overnight` branch. Final state: 1042 Python tests pass (`python -m unittest discover -s
+tests -p "test_*.py"`), `test_intent.py`/`test_chat.py` pass, the desktop app's frontend
+(90 Vitest tests) and Rust side (19 `cargo test` tests) pass, and all three CI jobs are
+green on the final commit (`e4760cf`), including a real Windows Tauri build + installer.
+`docs/MORNING.md` is written for the owner, every command in it checked to actually
+exist and run in this sandbox. Nothing was pushed to `dev` or `main` -- only to
+`overnight`, as instructed throughout. `docs/DECISIONS.md` holds every judgment call made
+along the way; this file holds the full build-and-review history behind every line of
+`docs/MORNING.md`.
+
+Overnight run finished at 2026-12-19T23:45:00Z.
