@@ -41,6 +41,7 @@ import numpy as np
 
 from vaani.dictation.pipeline import DictationSession
 from vaani.dictation.types import FRAME_SAMPLES, SAMPLE_RATE, ErrorEvent
+from vaani.friendly_errors import friendly_inject_failure, friendly_message
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +211,7 @@ class DictationApp:
         commands_disabled_reason: str | None = None,
         beeper=None,
         log: Callable[..., None] = print,
+        log_text: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.perf_counter,
         on_event: Callable[[object], None] | None = None,
     ) -> None:
@@ -223,6 +225,13 @@ class DictationApp:
         self._command_transformer = command_transformer
         self._beeper = beeper if beeper is not None else _default_beeper(settings)
         self._log = log
+        # 7B: `log` (above) must never carry transcript/instruction text -- it may be
+        # wired to `logging`'s INFO level (see vaani.server.engine.Engine._log), which can
+        # end up in the persisted rotating log file. Actual spoken text only ever goes
+        # through this separate, optional callback (None by default -- a caller that wants
+        # it, like main()'s CLI printout below, must opt in explicitly); see
+        # `_log_summary()`/`_on_command_release()`.
+        self._log_text = log_text
         self._clock = clock
         # 5B: optional event-bus hook (Engine wraps this app on a background thread and
         # fans these out to subscribers); None (the default) means nothing changes from
@@ -253,11 +262,19 @@ class DictationApp:
 
     def run(self) -> None:
         """Blocks until `stop()` is called (or Ctrl+C), processing hotkey events and, while
-        dictating, audio frames, on this one thread."""
-        self._audio.open()
-        self._hotkey.start(self._on_hotkey_event)
-        self._safe_emit(StateEvent("idle"))
+        dictating, audio frames, on this one thread.
+
+        7B: `audio.open()`/`hotkey.start()` moved inside the same try/finally as the main
+        loop (they used to run before it) so that a failure in either one -- no
+        microphone, the hotkey hook refused -- still reaches `self.stop()` in `finally`
+        and releases whatever *did* get opened, instead of leaking it; the exception
+        itself still propagates to the caller (`main()` translates it to a friendly
+        message) exactly as before.
+        """
         try:
+            self._audio.open()
+            self._hotkey.start(self._on_hotkey_event)
+            self._safe_emit(StateEvent("idle"))
             while not self._should_stop:
                 self._loop_once()
         except KeyboardInterrupt:
@@ -297,7 +314,9 @@ class DictationApp:
         try:
             self._on_event(event)
         except Exception:
-            logger.exception("on_event callback raised for %r; dropping it", event)
+            # 7B: type name only, never `%r`/`event` -- see the matching comment in
+            # vaani.dictation.pipeline.DictationSession._safe_emit.
+            logger.exception("on_event callback raised for a %s event; dropping it", type(event).__name__)
 
     def _emit_error(self, code: str, message: str) -> None:
         self._safe_emit(ErrorEvent(code=code, message=message))
@@ -468,7 +487,11 @@ class DictationApp:
                 elif inject_result.method is InjectMethod.FAILED:
                     self._beeper.error()
                     self._emit_error("inject_failed", str(inject_result.error))
-                    self._log(f"injection failed: {inject_result.error}")
+                    friendly = friendly_inject_failure(inject_result.error)
+                    if friendly is not None:
+                        self._log(friendly)
+                    else:
+                        self._log(f"injection failed: {inject_result.error}")
 
         total_ms = (self._clock() - release_t0) * 1000.0
         self._log_summary(result, inject_ms, total_ms, inject_result)
@@ -603,7 +626,11 @@ class DictationApp:
 
         command: Command = interpret(instruction_text)
         self._beeper.working()
-        self._log(f'command heard ({command.kind.value}): "{instruction_text}"')
+        # 7B: as in _log_summary(), the instruction text itself never goes through
+        # self._log (see its assignment in __init__) -- only through self._log_text.
+        self._log(f"command heard ({command.kind.value})")
+        if self._log_text is not None:
+            self._log_text(instruction_text)
 
         app = self._current_app
         t_transform = self._clock()
@@ -654,7 +681,11 @@ class DictationApp:
                 elif inject_result.method is InjectMethod.FAILED:
                     self._beeper.error()
                     self._emit_error("inject_failed", str(inject_result.error))
-                    self._log(f"paste failed: {inject_result.error}")
+                    friendly = friendly_inject_failure(inject_result.error)
+                    if friendly is not None:
+                        self._log(friendly)
+                    else:
+                        self._log(f"paste failed: {inject_result.error}")
         else:
             # ok=False: never paste a failed/partial result -- the selection is left exactly
             # as it was (transform_result.text echoes the original selected_text, but we
@@ -745,11 +776,15 @@ class DictationApp:
 
     def _log_summary(self, result, inject_ms: float, total_ms: float, inject_result) -> None:
         path = result.path.value if hasattr(result.path, "value") else result.path
-        preview = result.final_text
-        if len(preview) > 60:
-            preview = preview[:57] + "..."
-        if preview:
-            self._log(f'dictated ({path}, {result.language or "?"}): "{preview}"')
+        text = result.final_text
+        if text:
+            # 7B: never put the actual transcript in `self._log` (see its assignment in
+            # __init__) -- only a char count, which is safe at any log level. The real
+            # text, if anyone asked for it, goes through `self._log_text` alone.
+            self._log(f'dictated ({path}, {result.language or "?"}): {len(text)} chars')
+            if self._log_text is not None:
+                preview = text if len(text) <= 60 else text[:57] + "..."
+                self._log_text(preview)
         else:
             self._log(f"dictated ({path}): (no text)")
 
@@ -766,7 +801,7 @@ class DictationApp:
         self._log(
             f"  audio: {audio_s:.1f}s, {result.segments} segment(s), peak level {self._peak_level:.0f}"
         )
-        if not preview and self._frames_fed and self._peak_level < _QUIET_PEAK_LEVEL:
+        if not text and self._frames_fed and self._peak_level < _QUIET_PEAK_LEVEL:
             self._log(
                 "  no sound from the microphone: is it muted, or is the wrong device selected? "
                 "(see --mic and python tests/live_audio.py)"
@@ -798,6 +833,19 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--command-hotkey",
         default=None,
         help="chord to hold for voice edit commands, e.g. right_alt (default: right_alt)",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="write DEBUG-level logs (timings, internals) to the rotating log file "
+        "(see vaani.logging_setup.log_dir()); never includes transcript text unless "
+        "--log-text is also given",
+    )
+    parser.add_argument(
+        "--log-text",
+        action="store_true",
+        help="with --debug, also write spoken/selected text to the log file at DEBUG "
+        "level (off by default for privacy)",
     )
     parser.add_argument(
         "--no-commands",
@@ -850,6 +898,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    # 7B: rotating file logging, set up only now -- after argument parsing, so --help and
+    # a bad flag (handled by argparse itself, above) never write a log file -- see
+    # vaani.logging_setup's module docstring. Deferred import for the same "no heavy
+    # work before argparse" reason the imports just below are already deferred (logging
+    # itself is stdlib/light, but log_dir().mkdir() is still real I/O worth skipping for
+    # a run that is about to exit anyway).
+    from vaani.logging_setup import setup_logging
+
+    setup_logging(debug=args.debug, log_text=args.log_text)
+
     from vaani.desktop.audio import MicrophoneSource
     from vaani.desktop.hotkey import WindowsHotkeyListener
     from vaani.desktop.inject import WindowsInjector
@@ -859,14 +917,25 @@ def main(argv: list[str] | None = None) -> int:
     settings = _settings_from_args(args)
     config = _dictation_config_from_args(args)
 
-    session = build_session(
-        config,
-        whisper_model=args.model,
-        use_llm=not args.no_llm,
-        llm_model=args.llm_model,
-        warmup=True,
-    )
-    hotkey = WindowsHotkeyListener(settings)
+    try:
+        session = build_session(
+            config,
+            whisper_model=args.model,
+            use_llm=not args.no_llm,
+            llm_model=args.llm_model,
+            warmup=True,
+        )
+    except Exception as exc:
+        logger.exception("build_session() failed")
+        print(friendly_message(exc) or f"Could not start dictation: {exc}")
+        return 1
+
+    try:
+        hotkey = WindowsHotkeyListener(settings)
+    except Exception as exc:  # e.g. HotkeyError: the configured chords overlap
+        logger.exception("WindowsHotkeyListener construction failed")
+        print(friendly_message(exc) or f"Could not set up the hotkey: {exc}")
+        return 1
     audio = MicrophoneSource(settings)
     injector = WindowsInjector(settings)
     foreground = WindowsForegroundApp()
@@ -875,6 +944,9 @@ def main(argv: list[str] | None = None) -> int:
         args, settings, config
     )
 
+    # 7B: `log_text` prints the real preview to this terminal exactly as before (console
+    # output the owner is looking at right now, not a persisted log file -- see
+    # DictationApp.__init__'s own comment on why `log` itself must stay text-free).
     app = DictationApp(
         session,
         hotkey,
@@ -886,6 +958,7 @@ def main(argv: list[str] | None = None) -> int:
         command_transformer=command_transformer,
         commands_enabled=commands_enabled,
         commands_disabled_reason=commands_disabled_reason,
+        log_text=lambda text: print(f'  text: "{text}"'),
     )
 
     print(f"Hotkey: {settings.hotkey} ({settings.hotkey_mode})")
@@ -899,7 +972,12 @@ def main(argv: list[str] | None = None) -> int:
     verb = "hold" if settings.hotkey_mode == "hold" else "press"
     print(f"Ready: {verb} {settings.hotkey} and speak")
 
-    app.run()
+    try:
+        app.run()
+    except Exception as exc:
+        logger.exception("DictationApp.run() failed")
+        print(friendly_message(exc) or f"Vaani stopped unexpectedly: {exc}")
+        return 1
     return 0
 
 

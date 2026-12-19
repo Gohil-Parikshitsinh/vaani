@@ -260,7 +260,11 @@ class DictationSession:
         try:
             self._on_event(event)
         except Exception:  # an on_event callback must never break the session
-            logger.exception("on_event callback raised for %r; dropping it", event)
+            # 7B: log the event's TYPE only, never `%r`/`event` itself -- several event
+            # types (FinalEvent/PartialEvent) carry the actual transcript, and this path
+            # is not gated by any debug/log_text setting (an on_event callback can raise
+            # at any time), so it must never be able to leak text into the log.
+            logger.exception("on_event callback raised for a %s event; dropping it", type(event).__name__)
 
 
 def build_session(

@@ -111,6 +111,19 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="disable the LLM clean-up pass for this launch only (overrides settings.json)",
     )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="write DEBUG-level logs (timings, internals) to the rotating log file "
+        "(see vaani.logging_setup.log_dir()); never includes transcript text unless "
+        "--log-text is also given",
+    )
+    parser.add_argument(
+        "--log-text",
+        action="store_true",
+        help="with --debug, also write spoken/selected text to the log file at DEBUG "
+        "level (off by default for privacy)",
+    )
     return parser
 
 
@@ -199,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     # so `--help`/a bad flag never loads Whisper/sounddevice/Ollama/uvicorn/fastapi.
     import uvicorn
 
+    from vaani.logging_setup import setup_logging
     from vaani.server.api import create_app
     from vaani.server.engine import Engine
     from vaani.server.store import (
@@ -207,6 +221,11 @@ def main(argv: list[str] | None = None) -> int:
         app_data_dir,
         history_path,
     )
+
+    # 7B: rotating file logging -- see vaani.logging_setup's module docstring. Set up only
+    # now (after argument parsing/env overrides, before any of the heavy imports above do
+    # real work) so --help/a bad flag never writes a log file.
+    setup_logging(debug=args.debug, log_text=args.log_text)
 
     settings_store = SettingsStore()
     history_store = HistoryStore(history_path(), enabled=settings_store.history_enabled)

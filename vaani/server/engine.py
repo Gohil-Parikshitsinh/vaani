@@ -46,6 +46,8 @@ from vaani.desktop.interfaces import HotkeyEvent, HotkeyListener
 from vaani.desktop.settings import DesktopSettings
 from vaani.dictation.config import DictationConfig
 from vaani.dictation.types import ErrorEvent, FinalEvent
+from vaani.friendly_errors import friendly_message
+from vaani.logging_setup import transcripts_enabled
 from vaani.server.store import HistoryStore, SettingsStore, dictionary_path
 
 logger = logging.getLogger(__name__)
@@ -306,6 +308,14 @@ def real_factory(
     injector = WindowsInjector(desktop_settings)
     foreground = WindowsForegroundApp()
 
+    def _log_text(text: str) -> None:
+        # 7B: kept separate from `log` (which Engine._log forwards to `logger.info`, and
+        # so can end up in the rotating log file) -- this is the ONLY path transcript/
+        # instruction text can reach `logging` from the server, and only at DEBUG, and
+        # only when the owner opted in (`--debug --log-text`, see vaani.logging_setup).
+        if transcripts_enabled():
+            logger.debug("text: %r", text)
+
     app = DictationApp(
         session,
         hotkey,
@@ -318,6 +328,7 @@ def real_factory(
         commands_enabled=commands_available,
         commands_disabled_reason=commands_disabled_reason,
         log=log,
+        log_text=_log_text,
         on_event=on_event,
     )
 
@@ -413,8 +424,9 @@ class Engine:
             )
         except Exception as exc:
             logger.exception("Engine factory failed")
+            message = friendly_message(exc)
             with self._lock:
-                self._last_error = f"could not start: {exc}"
+                self._last_error = message if message is not None else f"could not start: {exc}"
                 self._engine_phase = _ENGINE_ERROR
                 self._app_state = "stopped"
             return
@@ -430,8 +442,9 @@ class Engine:
             # only a last-resort guard so a truly unexpected exception cannot leave Engine's
             # own bookkeeping out of sync with reality.
             logger.exception("DictationApp.run() raised")
+            message = friendly_message(exc)
             with self._lock:
-                self._last_error = f"engine crashed: {exc}"
+                self._last_error = message if message is not None else f"engine crashed: {exc}"
                 self._engine_phase = _ENGINE_ERROR
         else:
             with self._lock:

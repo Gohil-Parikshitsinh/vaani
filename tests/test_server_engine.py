@@ -597,6 +597,29 @@ class ErrorPathTests(unittest.TestCase):
         self.assertTrue(_wait_until(lambda: engine.status()["state"] == "error"))
         self.assertIn("could not load model", engine.status()["last_error"])
 
+    def test_factory_failure_recognized_by_friendly_errors_is_translated(self) -> None:
+        """7B: when the factory's exception is one of vaani.friendly_errors'
+        recognized cases (matched by type name -- see its own module docstring),
+        `last_error` is the friendly, actionable line instead of the raw `str(exc)`."""
+
+        class AudioError(Exception):
+            pass
+
+        def _broken_factory(settings, *, on_event, log, is_paused):
+            raise AudioError("no input device matching 'x'; available input devices: ")
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        settings_store = SettingsStore(Path(tmp.name) / "settings.json")
+        history_store = HistoryStore(Path(tmp.name) / "history.db")
+        self.addCleanup(history_store.close)
+        engine = Engine(settings_store, history_store, factory=_broken_factory)
+        self.addCleanup(engine.stop)
+
+        engine.start()
+        self.assertTrue(_wait_until(lambda: engine.status()["state"] == "error"))
+        self.assertIn("No microphone was found", engine.status()["last_error"])
+
 
 # -- start()/stop() race-condition regressions (found by independent review) ----------------
 
@@ -846,6 +869,55 @@ class RealFactoryLlmProbeStatusTests(unittest.TestCase):
     def test_unreachable_ollama_stays_unavailable_regardless_of_session(self) -> None:
         info = self._run_real_factory(session_llm_active=True, ollama_available=False)
         self.assertFalse(info["llm_available"])
+
+
+class RealFactoryLogTextTests(unittest.TestCase):
+    """7B: `real_factory()`'s internal `_log_text` closure (wired into the `DictationApp`
+    it builds as `log_text=`) must only ever call `logger.debug` -- never `logger.info` or
+    higher -- and only when `vaani.logging_setup.transcripts_enabled()` says so. This is
+    the one path transcript/instruction text can reach `logging` from the server at all
+    (see vaani/server/engine.py's own comment at the closure's definition)."""
+
+    def _build_app(self):
+        class _FakeOllama:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def available(self, timeout_s: float = 1.0) -> bool:
+                return False  # commands/LLM availability irrelevant to this test
+
+        class _FakeSession:
+            llm_active = False
+
+        settings = {
+            "hotkey": "ctrl+win", "hotkey_mode": "hold", "command_hotkey": "right_alt",
+            "mic_device": None, "beeps": True, "language": None, "llm_enabled": False,
+            "llm_model": "llama3.2:3b", "llm_timeout_s": 1.5, "whisper_model": "small",
+            "commands_enabled": False,
+        }
+        with patch("vaani.desktop.window.WindowsForegroundApp", return_value=object()), \
+             patch("vaani.dictation.ollama_client.OllamaLLM", _FakeOllama), \
+             patch("vaani.dictation.pipeline.build_session", return_value=_FakeSession()):
+            app, _info = real_factory(
+                settings, on_event=lambda event: None, log=lambda *a, **k: None, is_paused=lambda: False,
+            )
+        return app
+
+    def test_text_not_logged_when_transcripts_disabled(self) -> None:
+        app = self._build_app()
+        with patch("vaani.server.engine.transcripts_enabled", return_value=False), \
+             patch.object(engine_module.logger, "debug") as debug_mock:
+            app._log_text("a private dictated sentence")
+        debug_mock.assert_not_called()
+
+    def test_text_logged_at_debug_only_when_transcripts_enabled(self) -> None:
+        app = self._build_app()
+        with patch("vaani.server.engine.transcripts_enabled", return_value=True), \
+             patch.object(engine_module.logger, "debug") as debug_mock, \
+             patch.object(engine_module.logger, "info") as info_mock:
+            app._log_text("a private dictated sentence")
+        debug_mock.assert_called_once_with("text: %r", "a private dictated sentence")
+        info_mock.assert_not_called()
 
 
 class PausableHotkeyUnitTests(unittest.TestCase):

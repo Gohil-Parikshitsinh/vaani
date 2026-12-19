@@ -1212,3 +1212,36 @@ separate probe timeout constant, one existing status field reused instead of a n
 a word-count source that matches the actual decision being made, and test-only config
 overrides) with no change to any documented API shape or to voice-edit commands, which
 remain fully independent (confirmed by an empty diff under `vaani/commands/`).
+
+## 2026-12-19 -- P7B: logging lives in its own module, CLI-only debug flags, two privacy gates
+- **`vaani/logging_setup.py` is a new top-level module**, not a sibling function in
+  `vaani/server/store.py` (where `app_data_dir()`/`VAANI_HOME` conventions already live).
+  Logging needs to be set up by `vaani/desktop/app.py` too, which doesn't otherwise
+  depend on `vaani/server/`; and `threading.excepthook`/`transcripts_enabled()` don't fit
+  that module's existing settings/history-persistence scope.
+- **`--debug`/`--log-text` are CLI-only flags, not a persisted `settings.json` field.**
+  Considered adding them to `SettingsStore`, rejected: a per-launch diagnostic toggle
+  isn't a durable preference, and persisting it would have meant touching
+  `_validate()`/the env-var surface/`RESTART_FIELDS`/`docs/API.md` for little benefit --
+  easy to add later if the owner actually wants it to persist across launches.
+- **Two independent privacy gates (`--debug` level AND a separate `--log-text` flag)**,
+  not one: `--debug` alone must never newly expose transcript text (it is for
+  timings/internals) -- enforced structurally, not just by convention: the one place
+  transcript text can reach `logging` (`real_factory()`'s `_log_text` closure) checks
+  `transcripts_enabled()` itself and calls `.debug()` directly, never routed through the
+  generic `log()`/`.info()` channel other code paths use.
+- **"Ollama not running" (one of the six named friendly-error cases) judged already
+  adequate**, left unchanged -- `build_session()`'s existing `"LLM disabled: Ollama not
+  running"` line already is the friendly message, and several existing tests assert on
+  that exact string.
+- **Thread-exception coverage via one global `threading.excepthook`**, not wrapping every
+  individual `threading.Thread(target=...)` call site -- covers every thread anywhere in
+  the process, present and future, with one mechanism; `vaani/desktop/hotkey.py`'s three
+  threads (already self-wrapped with a deliberate `except Exception: pass` for a
+  low-level per-keystroke hook callback) were left as-is rather than risking performance/
+  reentrancy issues there for no real benefit.
+Why safest/simplest to change later: a new small module, a CLI-only (not persisted)
+surface, and a global exception hook are all additive and don't change any existing
+public behavior; a genuine privacy bug was found during this work (`_safe_emit`'s `%r`
+event repr leaking transcript text into an ungated log path) and fixed at its exact
+source rather than papered over.

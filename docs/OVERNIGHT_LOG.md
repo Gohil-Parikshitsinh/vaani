@@ -1457,3 +1457,41 @@ new), `test_intent.py`/`test_chat.py` still pass, `test_commands_transform.py` (
 `test_dictation_postprocess.py`/`test_dictation_pipeline.py` individually re-run and
 green, `git diff --stat vaani/commands/` empty (confirms commands unaffected). No new
 dependency.
+
+## 7B: logging and error handling -- done
+New `vaani/logging_setup.py`: `log_dir()` (`%LOCALAPPDATA%\Vaani\logs` on Windows,
+`~/.config/vaani/logs` elsewhere, `VAANI_HOME` override -- mirrors `vaani/server/
+store.py`'s `app_data_dir()` shape but reads `LOCALAPPDATA` not `APPDATA`, the
+conventional split between machine-local data like logs and roaming settings/session
+files), `setup_logging(debug=, log_text=)` (one `RotatingFileHandler`, 1MB x 4 backups +
+the active file = 5 total, on the root logger; installs a global `threading.excepthook`
+so an unhandled exception in ANY spawned thread is logged rather than silently lost,
+covering `Engine`'s background thread, `StreamingTranscriber`'s worker, and any future
+thread, while still calling the original default hook afterward so stderr behavior is
+unchanged). New `vaani/friendly_errors.py`: `friendly_message(exc)` (no microphone, mic
+in use, Whisper model download failure, hotkey hook refused -- matched by exception type
+*name*, not `isinstance`, so no import of optional/heavy classes is needed) and
+`friendly_inject_failure(error)` (the admin-window-via-typing-failure case, suggesting a
+clipboard paste instead). `--debug`/`--log-text` CLI flags on both `python -m vaani
+dictate` and `python -m vaani serve`/`vaani.server` (not the one-shot file CLI, which
+correctly gets neither flag); logging set up right after argument parsing so `--help`
+never writes a log file (verified: neither flag, nor any `--help` invocation across all
+three entry points, creates the log directory). `DictationApp` gained a separate
+`log_text` callback kept structurally apart from `log` (which may be wired to
+`logger.info`) -- transcript/selected text only ever reaches the log file through that
+one gated path (`engine.py`'s `real_factory()` builds it only when `transcripts_enabled()`
+is true, calling `logger.debug` directly, never the generic `.info()` channel) -- two
+independent gates (`--debug` level AND `--log-text`) so `--debug` alone can never newly
+expose transcript text.
+A real privacy leak was found and fixed while auditing: `DictationSession._safe_emit`'s
+exception handler logged `"...for %r", event` unconditionally (not gated by debug/
+log_text) whenever an `on_event` subscriber itself raised -- several event types
+(`FinalEvent`/`PartialEvent`) carry the actual transcript in their default dataclass
+repr. Fixed to log only `type(event).__name__`.
+Verified independently by the orchestrator (not just taking the report's word for it):
+full suite 1042 tests pass (up from 1001, 41 new), `test_intent.py`/`test_chat.py` still
+pass, all three `--help` invocations show the right flags in the right places (file CLI
+gets neither). Ran a real `python -m vaani serve --no-engine --debug --log-text`
+subprocess, grabbed its live per-launch bearer token from `session.json`, and grepped it
+against the actual log file the process was writing to -- zero matches. No new
+dependency; nothing outside `vaani/`, `tests/`, and one `README.md` sentence touched.

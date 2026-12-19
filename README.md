@@ -84,6 +84,8 @@ keyboard focus (English, Hindi or Gujarati). Options: `--hotkey`, `--mode hold|t
 `--no-llm` (rule-based clean-up only, no app-tone rewrite), `--model`, `--llm-model`, `--llm-timeout`, `--no-beeps`.
 Run `python -m vaani dictate --help` for the full list. Windows-only. On a laptop CPU the LLM clean-up is
 currently too slow, so `--no-llm` is recommended for now; setting `--lang` avoids wrong language detection.
+`--debug` writes status/timing logs to a rotating file under `%LOCALAPPDATA%\Vaani\logs\vaani.log` (5 x 1 MB);
+what you dictate is never written there unless `--log-text` is also given.
 
 ## Commands
 
@@ -126,7 +128,8 @@ planned Tauri/React desktop app (Phase 6), or any other local client, to drive. 
 only, auto-picks a free port if `--port` (default `8765`) is busy, and prints a per-launch token plus
 where the session file holding it is written. `--no-engine` starts the API without the dictation engine
 (settings/dictionary/history only, for UI development); `--lang`/`--no-llm` override settings.json for
-that one launch. See [docs/API.md](docs/API.md) for every endpoint and WebSocket event, with examples.
+that one launch. `--debug`/`--log-text` are the same two logging flags as `vaani dictate` above. See
+[docs/API.md](docs/API.md) for every endpoint and WebSocket event, with examples.
 
 ## Desktop app
 

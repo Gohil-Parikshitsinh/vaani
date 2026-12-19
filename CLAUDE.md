@@ -16,7 +16,11 @@ Target architecture and parameters: docs/README_v1_release_draft.md (design targ
 - Keep README.md honest: it must describe only what exists. Never add latency/WER numbers that were not measured.
 
 ## Layout
-vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py
+vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py,
+  logging_setup.py (log_dir() -- %LOCALAPPDATA%\Vaani\logs, VAANI_HOME override; setup_logging(debug=,
+  log_text=) -- rotating file handler, global threading.excepthook; transcripts_enabled()), friendly_errors.py
+  (friendly_message(exc), friendly_inject_failure(error) -- short, explicit mappings for the common
+  real-world failures to a one-line fix a non-technical owner can follow)
 vaani/dictation/: types.py, interfaces.py, config.py, timing.py (1A contracts); vad.py (SileroVAD, EnergyVAD),
   segmenter.py (Segmenter), cleaner.py (clean, detect_script), phonetic.py (phonetic_key, similarity),
   dictionary.py (Dictionary, SQLite-backed); whisper_backend.py (WhisperTranscriber), streaming.py

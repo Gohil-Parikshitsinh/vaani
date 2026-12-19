@@ -173,6 +173,7 @@ class _AppHarness:
 
     def __init__(self, test: unittest.TestCase, **overrides) -> None:
         self.logs: list[str] = []
+        self.texts: list[str] = []
         self.session = overrides.get("session") or _make_session(
             vad_script=overrides.get("vad_script"),
             transcriber_script=overrides.get("transcriber_script", ("hello world",)),
@@ -202,6 +203,7 @@ class _AppHarness:
             commands_disabled_reason=overrides.get("commands_disabled_reason"),
             beeper=_NullBeeper(),
             log=self.logs.append,
+            log_text=self.texts.append if overrides.get("log_text_enabled") else None,
         )
         self._test = test
         self._thread: threading.Thread | None = None
@@ -383,6 +385,94 @@ class FullCycleTests(unittest.TestCase):
         self.assertEqual(harness.audio.close_calls, 1)
         # DictationSession.close() is idempotent and safe to call again.
         harness.session.close()
+
+
+class TranscriptPrivacyTests(unittest.TestCase):
+    """7B: `log` (self.logs here) must never carry the actual dictated/instruction text --
+    only `log_text` (opt-in, separate channel) may. See DictationApp.__init__'s own
+    comment on why: `log` can be wired to `logging`'s INFO level (vaani.server.engine.
+    Engine._log), which may be persisted to a rotating file; `log_text` is the one place
+    that is allowed to carry real text, and only when a caller explicitly asks for it.
+    """
+
+    def test_dictated_text_not_in_log_by_default(self) -> None:
+        harness = _AppHarness(
+            self,
+            apps=[AppInfo(exe="code.exe", title="VS Code", pid=1, elevated=False)],
+            frames=_frames(len(_speech_vad_script())),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS)
+            harness.hotkey.fire(HotkeyEvent.RELEASE)
+            self.assertTrue(_wait_until(lambda: harness.injector.calls))
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("dictated (")))
+        finally:
+            harness.stop()
+
+        self.assertFalse(harness.has_log_containing("hello world"))
+        self.assertEqual(harness.texts, [])  # log_text was never wired up
+        # A safe, non-text summary (char count) is still logged.
+        self.assertTrue(harness.has_log_containing("11 chars"))  # len("hello world")
+
+    def test_dictated_text_reaches_log_text_when_wired_up(self) -> None:
+        harness = _AppHarness(
+            self,
+            apps=[AppInfo(exe="code.exe", title="VS Code", pid=1, elevated=False)],
+            frames=_frames(len(_speech_vad_script())),
+            log_text_enabled=True,
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS)
+            harness.hotkey.fire(HotkeyEvent.RELEASE)
+            self.assertTrue(_wait_until(lambda: harness.texts))
+        finally:
+            harness.stop()
+
+        self.assertIn("hello world", harness.texts)
+        self.assertFalse(harness.has_log_containing("hello world"))  # still never in `log`
+
+    def test_command_instruction_not_in_log_by_default(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["Hello there needs fixing"]),
+            command_transformer=CommandTransformer(FakeLLM(['{"text": "Hello there, needs fixing."}']), timeout_s=5),
+            transcriber_script=("make this more formal",),
+            frames=_frames(len(_speech_vad_script())),
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("command summary")))
+        finally:
+            harness.stop()
+
+        self.assertTrue(harness.has_log_containing("command heard (rewrite)"))
+        self.assertFalse(harness.has_log_containing("make this more formal"))
+        self.assertEqual(harness.texts, [])
+
+    def test_command_instruction_reaches_log_text_when_wired_up(self) -> None:
+        harness = _AppHarness(
+            self,
+            selection=FakeSelection(["Hello there needs fixing"]),
+            command_transformer=CommandTransformer(FakeLLM(['{"text": "Hello there, needs fixing."}']), timeout_s=5),
+            transcriber_script=("make this more formal",),
+            frames=_frames(len(_speech_vad_script())),
+            log_text_enabled=True,
+        )
+        harness.start()
+        try:
+            harness.hotkey.fire(HotkeyEvent.PRESS, "command")
+            self.assertTrue(_wait_until(lambda: harness.has_log_containing("say the instruction")))
+            harness.hotkey.fire(HotkeyEvent.RELEASE, "command")
+            self.assertTrue(_wait_until(lambda: harness.texts))
+        finally:
+            harness.stop()
+
+        self.assertIn("make this more formal", harness.texts)
 
 
 class CommandChordDisabledTests(unittest.TestCase):
