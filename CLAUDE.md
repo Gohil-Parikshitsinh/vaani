@@ -17,11 +17,15 @@ Target architecture and parameters: docs/README_v1_release_draft.md (design targ
 
 ## Layout
 vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py
-tests/: test_intent.py, test_chat.py   diagnose.py (mic + wake score check)   docs/ (target design)
+vaani/dictation/: types.py, interfaces.py, config.py, timing.py (contracts for the dictation core; no
+  audio/model code yet)
+tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, fakes.py (dictation test fakes)
+diagnose.py (mic + wake score check)   docs/ (target design)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
-system commands, spoken Q&A via Ollama, Hindi/Gujarati commands.
+system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A done: dictation contracts, config,
+tracer and test fakes.
 Next: follow docs/PLAN.md (phases 1-7: dictation core, live dictation CLI, voice edit commands, benchmark,
 FastAPI/WebSocket backend, Tauri/React app, polish). Update this status after each phase.
 

@@ -1,0 +1,62 @@
+"""Dictation core: shared contracts for 1B-1G (segmenter, cleaner, dictionary, streaming
+transcriber, LLM post-processor, pipeline). Logic only -- no audio, models or I/O here."""
+from __future__ import annotations
+
+from vaani.dictation.config import DictationConfig, ms_to_frames
+from vaani.dictation.interfaces import (
+    LLM,
+    VAD,
+    DictationError,
+    LLMError,
+    LLMTimeout,
+    Transcriber,
+)
+from vaani.dictation.timing import (
+    CLEANUP_DONE,
+    INJECT_DONE,
+    SPEECH_END,
+    STT_DONE,
+    Tracer,
+)
+from vaani.dictation.types import (
+    FRAME_MS,
+    FRAME_SAMPLES,
+    SAMPLE_RATE,
+    CleanupPath,
+    ErrorEvent,
+    FinalEvent,
+    PartialEvent,
+    Result,
+    Segment,
+    SpeakingEvent,
+    Transcript,
+    frames_from_audio,
+)
+
+__all__ = [
+    "SAMPLE_RATE",
+    "FRAME_SAMPLES",
+    "FRAME_MS",
+    "Segment",
+    "Transcript",
+    "CleanupPath",
+    "Result",
+    "SpeakingEvent",
+    "PartialEvent",
+    "FinalEvent",
+    "ErrorEvent",
+    "frames_from_audio",
+    "VAD",
+    "Transcriber",
+    "LLM",
+    "DictationError",
+    "LLMError",
+    "LLMTimeout",
+    "DictationConfig",
+    "ms_to_frames",
+    "Tracer",
+    "SPEECH_END",
+    "STT_DONE",
+    "CLEANUP_DONE",
+    "INJECT_DONE",
+]

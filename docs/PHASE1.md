@@ -17,15 +17,20 @@ openWakeWord; fuzzy matching uses the standard library.
 - Then parallel: 1E (needs 1B) and 1F (needs 1C for fallback, 1D for terms).
 - Last: 1G joins everything.
 
-## 1A Contracts and timing (S)
-`types.py`, `timing.py`
-- Data types: `Frame` (512 samples, 16 kHz int16), `Segment` (audio, start/end time, speech probability),
-  `Transcript` (text, language, segment id), `Result` (raw text, final text, which cleaner ran, timings).
+## 1A Contracts and timing (S) -- done
+`types.py`, `interfaces.py`, `config.py`, `timing.py`, `tests/fakes.py`, `tests/test_dictation_contracts.py`
+- Data types: `Segment` (audio, start/end time, speech probability), `Transcript` (text, language, segment
+  id), `CleanupPath`, `Result` (raw text, final text, which cleaner ran, timings), plus frozen event types
+  (`SpeakingEvent`, `PartialEvent`, `FinalEvent`, `ErrorEvent`) for the future WebSocket server.
 - Interfaces (Python Protocols): `VAD.score(frame) -> float`, `Transcriber.transcribe(audio, prompt, lang)`,
   `LLM.complete(messages, schema, timeout)`. Real and fake versions plug into the same slots.
-- `Tracer`: records a timestamp per stage (`vad_end`, `stt_done`, `cleanup_done`) and reports per-stage
-  and total milliseconds. This is where the latency numbers come from later.
-- Tests: tracer arithmetic, type validation.
+- `DictationConfig`: frozen dataclass with every Phase 1 tunable and `VAANI_DICT_*` env overrides.
+- `Tracer`: records a timestamp per stage (`speech_end`, `stt_done`, `cleanup_done`, `inject_done`) and
+  reports per-stage and total milliseconds. This is where the latency numbers come from later.
+- Tests: tracer arithmetic, type validation, config defaults/overrides/validation, fakes satisfy their
+  Protocols, no heavy-dependency imports at package import time.
+- Deviation from this sketch: no standalone `Frame` type. A frame is just a 512-sample int16 `np.ndarray`;
+  `frames_from_audio()` in `types.py` slices one out of raw audio. Functionally equivalent, fewer types.
 
 ## 1B VAD segmenter (M)
 `vad.py`, `segmenter.py`
