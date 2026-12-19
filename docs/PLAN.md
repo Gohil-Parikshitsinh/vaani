@@ -2,6 +2,7 @@
 
 Goal: a Wispr Flow-style, fully on-device dictation app (English / Hindi / Gujarati) with a voice-command mode.
 Target design and parameters: docs/README_v1_release_draft.md (design targets, not facts).
+Phase 1 breakdown: docs/PHASE1.md.
 
 Working method: I build online on branch `dev`; the owner pulls and tests on Windows. Everything that does not need a
 real microphone, hotkey or foreign window is written behind interfaces and unit-tested with fakes, so the owner
