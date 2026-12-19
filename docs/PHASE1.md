@@ -236,8 +236,8 @@ All tests pass; `python -m vaani.dictation` works on a WAV; no new dependencies;
   (all fell back to the rule cleaner, which produced clean output). Real LLM latency still unmeasured: rerun with
   `--timeout 30` for llama3.2:3b and llama3.2:1b, then set the default timeout/model from those numbers and
   consider a shorter prompt (fewer few-shot pairs) for CPU.
-- Cleaner bug: dictated questions end with "." instead of "?" ("What time is the meeting tomorrow.",
-  "તમે કાલે ક્યારે આવશો."). Add "?" when a sentence starts with a question word (en what/when/where/who/why/how/
-  is/are/do/does/can/could/will/would/should; hi क्या/कब/कहाँ/कौन/क्यों/कैसे, romanized kya/kab/kahan/kaun/kyun/
-  kaise; gu શું/ક્યારે/ક્યાં/કોણ/કેમ/કેવી રીતે), conservatively, with golden tests. Fix together with 1G.
+- ~~Cleaner bug: dictated questions end with "." instead of "?"~~ -- fixed in 1G (see above: sentence-initial
+  question words now get "?" when no final punctuation was spoken).
 - `live_transcribe.py` on real voice clips: not run yet.
+- New from 1G: `python -m vaani.dictation clip.wav --lang hi --realtime` (and with `--no-llm`) on a real
+  recorded clip -- not run yet either.
