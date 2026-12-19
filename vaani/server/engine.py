@@ -371,7 +371,17 @@ class Engine:
     def start(self) -> None:
         """Idempotent: a no-op if already running or starting. Returns immediately --
         building the real session (loading Whisper, warming it up) and running the app
-        happen on the background thread, not here; poll `status()` for progress."""
+        happen on the background thread, not here; poll `status()` for progress.
+
+        The whole check-then-create-then-start sequence runs under one lock acquisition
+        (including `thread.start()` itself -- cheap and non-blocking, just schedules the OS
+        thread) so two concurrent callers can never both pass the "not already running"
+        check: the previous version released the lock between creating the Thread object
+        and calling `.start()` on it, during which another `start()` call would see
+        `self._thread is not None` but `.is_alive()` still `False` (not yet started) and
+        spawn a second thread too, each building its own DictationApp instance fighting
+        over the same hotkey/microphone (found by independent review, reproduced with
+        concurrent real OS threads)."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
@@ -381,7 +391,7 @@ class Engine:
             self._stopping = False
             thread = threading.Thread(target=self._start_and_run, daemon=True, name="vaani-engine")
             self._thread = thread
-        thread.start()
+            thread.start()
 
     def _start_and_run(self) -> None:
         try:
@@ -454,10 +464,29 @@ class Engine:
             thread.join(timeout=_STOP_JOIN_TIMEOUT_S)
 
         with self._lock:
-            self._engine_phase = _ENGINE_STOPPED
-            self._app_state = "stopped"
-            self._app = None
-            self._thread = None
+            if thread is not None and thread.is_alive():
+                # The background thread did not actually finish within the bounded wait
+                # (join() can only wait, never force a thread to stop) -- found by
+                # independent review: the old code unconditionally reset bookkeeping to
+                # "stopped" here regardless of whether the thread really had, so a
+                # subsequent start() saw self._thread is None and happily spawned a second
+                # DictationApp while the first was still alive, both fighting over the
+                # same hotkey/microphone. Leaving self._thread set to the still-alive
+                # thread (not cleared) is what matters: start()'s own
+                # `self._thread.is_alive()` check then correctly refuses to spawn another
+                # one. Surface this as an error state rather than silently claiming
+                # "stopped" when it provably is not.
+                self._engine_phase = _ENGINE_ERROR
+                self._last_error = (
+                    f"the dictation thread did not stop within {_STOP_JOIN_TIMEOUT_S:.0f}s "
+                    "and may still be running; restarting the whole app may be needed"
+                )
+                self._app_state = "stopped"
+            else:
+                self._engine_phase = _ENGINE_STOPPED
+                self._app_state = "stopped"
+                self._app = None
+                self._thread = None
 
     def restart(self) -> None:
         self.stop()

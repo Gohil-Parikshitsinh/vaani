@@ -35,6 +35,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import tempfile
 from typing import Any, Callable, Sequence
 
@@ -156,7 +157,7 @@ def create_app(
     def _require_token(request: Request) -> None:
         auth = request.headers.get("authorization", "")
         prefix = "Bearer "
-        if not auth.startswith(prefix) or auth[len(prefix) :] != token:
+        if not auth.startswith(prefix) or not secrets.compare_digest(auth[len(prefix) :], token):
             raise HTTPException(status_code=401, detail="missing or invalid bearer token")
 
     protected = APIRouter(dependencies=[Depends(_require_token)])
@@ -405,7 +406,7 @@ def _extract_token_from_first_message(raw: str) -> str | None:
 async def _run_events_ws(websocket: WebSocket, engine: Any, token: str) -> None:
     provided = websocket.query_params.get("token")
     if provided is not None:
-        if provided != token:
+        if not secrets.compare_digest(provided, token):
             await websocket.close(code=_WS_AUTH_FAILED)
             return
         await websocket.accept()
@@ -416,7 +417,8 @@ async def _run_events_ws(websocket: WebSocket, engine: Any, token: str) -> None:
         except (asyncio.TimeoutError, WebSocketDisconnect):
             await websocket.close(code=_WS_AUTH_FAILED)
             return
-        if _extract_token_from_first_message(first) != token:
+        first_token = _extract_token_from_first_message(first)
+        if first_token is None or not secrets.compare_digest(first_token, token):
             await websocket.close(code=_WS_AUTH_FAILED)
             return
 

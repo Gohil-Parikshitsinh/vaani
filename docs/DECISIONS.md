@@ -955,3 +955,31 @@ Why safest/simplest to change later: both are narrow, well-understood platform-d
 fixes (one line removed, one platform branch in a test's cleanup) with a clear mechanism
 (verified against `uvicorn`'s own source, not guessed) rather than a workaround; a future
 uvicorn version's own signal handling is the only thing that could change this further.
+
+## 2026-12-19 -- P5 independent review: Engine start/stop race fixes, session.json atomic write, token-compare timing
+An independent reviewer found three real concurrency/correctness bugs (`Engine.start()`'s
+check-then-create-then-start TOCTOU race; `Engine.stop()` resetting bookkeeping to
+"stopped" without checking the background thread had actually died within its bounded
+join; `_write_session_file()`'s plain `write_text()` exposing a torn/empty file to a
+concurrent reader on restart) and one minor nit (`!=` instead of
+`secrets.compare_digest` for the bearer/WS token checks in `vaani/server/api.py`). All
+four are fixed in `vaani/server/engine.py`, `vaani/server/__main__.py`, and
+`vaani/server/api.py`; see docs/OVERNIGHT_LOG.md's "P5 independent review and fixes"
+entry for the full mechanism of each and how each was empirically reproduced/verified.
+Decision: fix all four directly rather than dispatching a subagent, given their small,
+surgical size, and verify every new regression test against the pre-fix code by hand
+(temporarily reverting the fix, confirming the new test fails, then restoring the fix and
+confirming it passes) rather than trusting that a test which merely *exercises* the code
+path actually catches the regression.
+Alternative considered for the `Engine.stop()` fix: instead of leaving `state: "error"`
+with the old thread/app still referenced, forcibly kill the stuck thread -- rejected,
+since Python has no safe, portable way to force-terminate another thread (that is the
+whole reason the bug existed: `join()` can only wait), and silently pretending the stop
+succeeded would be strictly worse than surfacing a clear error state the caller (and, in
+Phase 6, the desktop UI) can act on, e.g. by telling the owner to restart the whole
+process.
+Why safest/simplest to change later: all four fixes are narrow and additive (a lock
+acquisition widened in `start()`, one new conditional branch in `stop()`, an existing
+atomic-write helper's pattern reused verbatim rather than invented anew, and a drop-in
+constant-time comparison function from the standard library) with no change to any public
+behavior or API shape already documented in `docs/API.md`.

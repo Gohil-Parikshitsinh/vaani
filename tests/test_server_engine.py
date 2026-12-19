@@ -14,12 +14,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 from tests.desktop_fakes import FakeAudioSource, FakeForegroundApp, FakeHotkey, FakeInjector
 from tests.fakes import FakeClock, FakeTranscriber, FakeVAD
 
+import vaani.server.engine as engine_module
 from vaani.commands import Command, CommandKind, TransformResult
 from vaani.desktop.app import DictationApp, _NullBeeper
 from vaani.desktop.interfaces import AppInfo, HotkeyEvent
@@ -594,6 +596,119 @@ class ErrorPathTests(unittest.TestCase):
         engine.start()  # must not raise, even though the factory does
         self.assertTrue(_wait_until(lambda: engine.status()["state"] == "error"))
         self.assertIn("could not load model", engine.status()["last_error"])
+
+
+# -- start()/stop() race-condition regressions (found by independent review) ----------------
+
+
+class StartStopRaceRegressionTests(unittest.TestCase):
+    """Reproduces the two bugs an independent review found in Engine.start()/stop(): a
+    check-then-create-then-start TOCTOU race in start(), and stop() unconditionally
+    resetting bookkeeping to "stopped" even when the background thread provably had not
+    finished within its bounded join()."""
+
+    def _build_engine(self, factory) -> tuple[Engine, tempfile.TemporaryDirectory]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        settings_store = SettingsStore(Path(tmp.name) / "settings.json")
+        history_store = HistoryStore(Path(tmp.name) / "history.db")
+        self.addCleanup(history_store.close)
+        engine = Engine(settings_store, history_store, factory=factory)
+        return engine, tmp
+
+    def test_concurrent_start_calls_only_build_the_app_once(self) -> None:
+        # Before the fix, start() released the lock between creating the Thread object and
+        # calling .start() on it; a concurrent start() in that window saw self._thread set
+        # but not yet alive, failed the "already running" guard, and called factory() again,
+        # building a second DictationApp that would fight the first over the same
+        # hotkey/microphone. Shrinking the interpreter's switch interval widens that window
+        # so the race reproduces reliably instead of needing thousands of trials.
+        call_count = 0
+        count_lock = threading.Lock()
+        release = threading.Event()
+
+        class _SlowApp:
+            def run(self) -> None:
+                release.wait(timeout=5.0)
+
+            def stop(self) -> None:
+                release.set()
+
+        def factory(settings, *, on_event, log, is_paused):
+            nonlocal call_count
+            with count_lock:
+                call_count += 1
+            info = {"model": "small", "mic": "default", "llm_available": False, "commands_available": False}
+            return _SlowApp(), info
+
+        engine, _tmp = self._build_engine(factory)
+        self.addCleanup(release.set)
+        self.addCleanup(engine.stop)
+
+        old_interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-7)
+        try:
+            threads = [threading.Thread(target=engine.start) for _ in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=2.0)
+        finally:
+            sys.setswitchinterval(old_interval)
+
+        self.assertTrue(_wait_until(lambda: call_count >= 1, timeout=2.0))
+        time.sleep(0.2)  # give a buggy second factory() call time to happen, if it would
+        self.assertEqual(call_count, 1)
+
+    def test_stop_reports_error_and_refuses_duplicate_start_when_thread_will_not_die(self) -> None:
+        # Before the fix, stop() unconditionally reset bookkeeping to "stopped" and cleared
+        # self._thread/self._app after its bounded join() timed out, regardless of whether
+        # the background thread had actually finished -- so a subsequent start() saw
+        # self._thread as None and happily spawned a second DictationApp while the first
+        # was still alive and running.
+        run_calls = 0
+        run_calls_lock = threading.Lock()
+        release = threading.Event()
+
+        class _HangingApp:
+            def run(self) -> None:
+                nonlocal run_calls
+                with run_calls_lock:
+                    run_calls += 1
+                release.wait()  # never set by stop(): simulates a run() loop that does not
+                # return promptly (e.g. stuck on a blocking read), so the bounded join() in
+                # Engine.stop() times out while the thread is still alive.
+
+            def stop(self) -> None:
+                pass  # deliberately does not unblock run()
+
+        def factory(settings, *, on_event, log, is_paused):
+            info = {"model": "small", "mic": "default", "llm_available": False, "commands_available": False}
+            return _HangingApp(), info
+
+        engine, _tmp = self._build_engine(factory)
+        self.addCleanup(release.set)
+
+        with patch.object(engine_module, "_STOP_FACTORY_WAIT_S", 2.0), patch.object(
+            engine_module, "_STOP_JOIN_TIMEOUT_S", 0.2
+        ):
+            engine.start()
+            self.assertTrue(_wait_until(lambda: run_calls == 1))
+
+            engine.stop()
+
+            status = engine.status()
+            self.assertEqual(status["state"], "error")
+            self.assertIn("did not stop", status["last_error"])
+
+            # The still-alive thread must not have been forgotten: a subsequent start() has
+            # to refuse to spawn a second app rather than silently doubling up.
+            engine.start()
+            time.sleep(0.2)
+            self.assertEqual(run_calls, 1)
+
+        release.set()
+        self.assertTrue(_wait_until(lambda: not engine._thread.is_alive(), timeout=2.0))
 
 
 # -- settings reflection --------------------------------------------------------------------

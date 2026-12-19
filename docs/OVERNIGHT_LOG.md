@@ -926,3 +926,73 @@ The push's own CI run surfaced two real, Windows-specific bugs -- exactly the tw
 970 tests still pass (no count change -- both fixes are to existing tests/logic, not new
 behavior), 10 skipped, `test_intent.py` OK, confirmed locally before pushing; the real
 proof is the next Windows CI run.
+
+## P5 independent review and fixes
+A fresh subagent (no knowledge of 5A-5D's own reasoning) reviewed the full Phase 5 diff and
+empirically reproduced three real bugs, plus one minor security nit, none of which any
+fakes-based unit test had caught:
+
+1. **`Engine.start()` TOCTOU race**: the check-then-create-then-start sequence released
+   `self._lock` between building the `threading.Thread` object (and assigning it to
+   `self._thread`) and calling `.start()` on it. A concurrent `start()` call in that window
+   saw `self._thread is not None` but `.is_alive()` still `False` (the OS thread had not
+   actually begun yet), failed the "already running" guard, and called `factory()` again --
+   building a second `DictationApp` that would fight the first over the same
+   hotkey/microphone. Reproduced with 20 real OS threads all calling `engine.start()`
+   concurrently under `sys.setswitchinterval(1e-7)` (which widens exactly this window);
+   confirmed the fix (moving `thread.start()` inside the same lock acquisition) makes
+   `factory()` run exactly once. Also confirmed, by reintroducing the bug and an artificial
+   delay, that the new regression test (`StartStopRaceRegressionTests.
+   test_concurrent_start_calls_only_build_the_app_once` in `tests/test_server_engine.py`)
+   reliably fails against the old code.
+2. **`Engine.stop()` not checking `thread.is_alive()` after its bounded `join()`**: on
+   timeout, the old code unconditionally reset bookkeeping to "stopped" and cleared
+   `self._thread`/`self._app`, even though the real background thread (and its
+   `DictationApp`) could still be alive -- `join()` can only wait, never force a thread to
+   stop. A subsequent `start()` then saw `self._thread is None` and happily spawned a
+   second `DictationApp`, both instances fighting over the same hotkey/microphone. Fixed by
+   checking `thread.is_alive()` after the join: if still alive, report `state: "error"`
+   with a descriptive message and *deliberately leave* `self._thread`/`self._app` set (not
+   cleared), so `start()`'s own guard correctly refuses a duplicate spawn; the clean-stop
+   path is unchanged. Added `StartStopRaceRegressionTests.
+   test_stop_reports_error_and_refuses_duplicate_start_when_thread_will_not_die`, using a
+   fake `DictationApp` whose `run()` never returns after `stop()` is called and the
+   module's `_STOP_JOIN_TIMEOUT_S`/`_STOP_FACTORY_WAIT_S` constants monkeypatched small for
+   test speed -- confirmed it fails against the old code (reports "stopped" instead of
+   "error") and passes against the fix.
+3. **`vaani/server/__main__.py`'s `_write_session_file()` was not actually atomic**: it
+   called `path.write_text(...)`, which opens the file in `"w"` mode -- truncating it via
+   `O_TRUNC` immediately, then writing the new content. 5D's own reasoning ("no temp-file +
+   rename needed, this file is re-created on every launch") addressed a *different* race
+   (the file not existing yet on first launch, already closed by the `on_startup`-hook
+   fix) but missed that a *restart* means a file from the previous launch already exists at
+   this exact path -- so a concurrent reader (e.g. the desktop app polling for the server
+   to come up) could observe an empty or torn/invalid-JSON file during the truncate-then-
+   write window, not just stale content. Reproduced empirically: a writer and reader
+   hammering the same path concurrently with the old plain-write version produced read
+   failures (empty-file and invalid-JSON reads) in a large fraction of attempts. Fixed by
+   switching to the same temp-file + `os.replace()` pattern `SettingsStore._write_atomic()`
+   already uses in `vaani/server/store.py`, including `chmod`-ing the temp file before the
+   rename (so the file is never briefly world-readable at its real path) rather than after.
+   Added `tests/test_server_cli.py::WriteSessionFileTests.
+   test_concurrent_rewrite_never_exposes_a_torn_or_missing_file`, which hammers a real
+   writer thread against four real reader threads and asserts no read ever saw an empty
+   file, invalid JSON, or an incomplete payload -- confirmed it fails against the old
+   plain-`write_text` version and passes against the fix.
+4. **Minor security nit (not Windows/thread-related, just cheap to fix alongside the
+   above)**: `vaani/server/api.py`'s bearer-token check (`_require_token`) and the
+   WebSocket `/events` endpoint's `?token=`/first-message checks compared the provided
+   token with plain `!=`, a timing side-channel on token comparison. Low real-world impact
+   (the server only ever binds to `127.0.0.1`), but switched all three comparisons to
+   `secrets.compare_digest` -- behaviorally identical (same existing `AuthTests`/
+   `test_query_token_auth_and_event_delivery`-family tests in `tests/test_server_api.py`
+   already cover correctness and all still pass), just constant-time. Also fixed a latent
+   edge case this change surfaced: the first-message WebSocket path previously relied on
+   `None != token` being `True` when `_extract_token_from_first_message` returned `None`;
+   `compare_digest` requires both arguments to be strings, so that `None` case is now
+   checked explicitly before the comparison.
+
+All four fixes applied directly (not by a subagent, given their small, surgical size and
+the value of verifying each regression test against the pre-fix code by hand). Full suite
+re-run after all four fixes: 973 tests pass (973 = 970 + 2 new `Engine` tests + 1 new
+`_write_session_file` test), 10 skipped, `test_intent.py`/`test_chat.py` OK.

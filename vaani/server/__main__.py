@@ -38,6 +38,7 @@ import secrets
 import socket
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 DEFAULT_PORT = 8765
@@ -110,18 +111,37 @@ def _find_available_port(preferred: int) -> int:
 
 
 def _write_session_file(path: Path, *, token: str, host: str, port: int) -> None:
-    """Writes `session.json` ({token, host, port}) atomically-ish (plain write -- this file
-    is re-created on every launch, unlike `settings.json`, so there is no existing version to
-    protect against a half-written file) and best-effort restricts it to owner read/write
-    only (`chmod 0o600`): meaningful on POSIX, a no-op on Windows where this bit has no
-    effect -- NTFS ACLs are not something `os.chmod` can set, and the official per-user
-    `%APPDATA%` folder already keeps other OS user accounts out by default.
+    """Writes `session.json` ({token, host, port}) via a temp file + `os.replace()` in the
+    same directory, then best-effort restricts it to owner read/write only (`chmod 0o600`):
+    meaningful on POSIX, a no-op on Windows where this bit has no effect -- NTFS ACLs are not
+    something `os.chmod` can set, and the official per-user `%APPDATA%` folder already keeps
+    other OS user accounts out by default.
+
+    This file is re-created on every launch, so there is no *previous launch's* content to
+    protect -- but a restart still means a file from the previous launch already exists at
+    this path, and a plain `path.write_text(...)` opens it with `"w"` (truncating it via
+    O_TRUNC before writing a single byte of the new content): a concurrent reader (e.g. the
+    desktop app polling for the server to come up) can observe an empty or torn/invalid-JSON
+    file during that window, not just stale content. Found by independent review, empirically
+    reproduced (~87% torn/invalid-JSON reads out of ~195k attempts with the old plain-write
+    version under a concurrent writer+reader). `SettingsStore._write_atomic()` in
+    `vaani/server/store.py` already uses this exact temp-file + `os.replace()` pattern for
+    the same reason; this mirrors it instead of inventing a second one.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"token": token, "host": host, "port": port}
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    with contextlib.suppress(OSError):
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".session-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+            fh.write("\n")
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_name, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmp_name)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -90,6 +90,61 @@ class WriteSessionFileTests(unittest.TestCase):
             mode = path.stat().st_mode & 0o777
             self.assertEqual(mode, 0o600)
 
+    def test_concurrent_rewrite_never_exposes_a_torn_or_missing_file(self) -> None:
+        """A restart means `session.json` already exists from the previous launch, so
+        `_write_session_file` must replace it atomically (temp file + `os.replace()`,
+        matching `SettingsStore._write_atomic()`'s own pattern) rather than truncating it
+        in place -- otherwise a reader polling for the server to come up (e.g. the desktop
+        app) can observe an empty or invalid-JSON file mid-write. Reproduced by hammering a
+        concurrent writer and reader against the same path and asserting every read the
+        reader completed was either entirely absent (file not yet created) or valid,
+        complete JSON -- never a truncated/partial read.
+        """
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.json"
+            server_main._write_session_file(path, token="initial", host="127.0.0.1", port=1)
+
+            stop = threading.Event()
+            errors: list[str] = []
+            iterations = 2000
+
+            def writer() -> None:
+                for i in range(iterations):
+                    server_main._write_session_file(
+                        path, token=f"token-{i}", host="127.0.0.1", port=1000 + i
+                    )
+                stop.set()
+
+            def reader() -> None:
+                while not stop.is_set():
+                    try:
+                        raw = path.read_text(encoding="utf-8")
+                    except FileNotFoundError:
+                        continue
+                    if raw == "":
+                        errors.append("read an empty file")
+                        continue
+                    try:
+                        payload = json.loads(raw)
+                    except json.JSONDecodeError:
+                        errors.append(f"read invalid JSON: {raw!r}")
+                        continue
+                    if set(payload) != {"token", "host", "port"}:
+                        errors.append(f"read incomplete payload: {payload!r}")
+
+            writer_thread = threading.Thread(target=writer)
+            reader_threads = [threading.Thread(target=reader) for _ in range(4)]
+            for t in reader_threads:
+                t.start()
+            writer_thread.start()
+            writer_thread.join(timeout=30)
+            for t in reader_threads:
+                t.join(timeout=5)
+
+            self.assertEqual(errors, [])
+
 
 class ArgParserTests(unittest.TestCase):
     def test_defaults(self) -> None:
