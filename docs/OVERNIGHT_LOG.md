@@ -386,3 +386,96 @@ side) and need no further action.
   method (nearest-rank, not interpolated) are both judgment calls per docs/DECISIONS.md and
   may be worth revisiting once the owner has real transcripts/latency numbers to look at.
 - Push: see the "P4C: benchmark metrics (WER/CER)" commit itself for the push result.
+
+## P4D: benchmark runner and LLM bench
+- [x] `benchmark/run.py`, `benchmark/configs/*.json` (6 files), `benchmark/llm_bench.py`,
+  `tests/test_benchmark_run.py`: done, +44 tests (794 total unittest tests passing, 10
+  skipped -- same 10 as baseline, no new skips), `python tests/test_intent.py` OK.
+- `python -m benchmark.run --data benchmark/data --config benchmark/configs/<name>.json
+  [--limit N] [--speed FACTOR] [--out benchmark/results]`: for each clip in `<data>`'s
+  `manifest.jsonl` (4B's output), feeds the real audio through the config's pipeline --
+  `streaming: true` goes through a real `DictationSession` (built directly, not via
+  `vaani.dictation.pipeline.build_session()` -- see docs/DECISIONS.md, `build_session()`
+  hardcodes `compute_type="int8"` and has no float32 option), pacing frames at
+  `FRAME_MS/1000/speed` seconds each (default real time, `--speed` > 1 is faster/less
+  realistic, always recorded in the output); `streaming: false` ("batch") calls
+  `WhisperTranscriber.transcribe()` once on the whole clip, bypassing `DictationSession`'s
+  live VAD/segmenter entirely (see docs/DECISIONS.md's "P4D: batch mode" entry). Both
+  modes run the real `vaani.dictation.postprocess.PostProcessor` (rule cleaner + optional
+  real `OllamaLLM`) and score raw + final text against the clip's reference with
+  `benchmark.metrics.wer`/`cer` (raw text passed straight through, never pre-normalized).
+  Writes `benchmark/results/<name>_<date>.csv` (per-clip rows, flattened) and
+  `<name>_<date>.json` (per-clip rows with full `EditResult` components, plus a
+  per-language-group + "overall" summary).
+- Config JSON schema (documented at the top of `benchmark/run.py` and in
+  `small_int8_stream.json`'s own `_comment` key): `name` (must match the file's stem),
+  `whisper_model`, `compute_type`, `beam_size`, `streaming` (bool), `llm_enabled` (bool),
+  `llm_model` (optional), `language_mode` (`"forced"`: pass the clip's own manifest
+  `lang` to Whisper, `"mixed"` clips fall back to auto since there is no single language
+  to force; `"auto"`: always `language=None`). 6 configs shipped (not 7 -- see
+  docs/DECISIONS.md for why): `tiny_int8_stream`, `base_int8_stream`,
+  `small_int8_stream` (3 model sizes, streaming, int8), `small_float32_batch`
+  (quantization comparison against `small_int8_batch`), `small_int8_batch` (streaming-
+  vs-batch comparison against `small_int8_stream`), `small_int8_llm` (LLM on/off
+  comparison against `small_int8_stream`).
+- Per-language-group summary aggregation is `benchmark.metrics.aggregate()` over each
+  clip's own reconstructed `EditResult` (substitutions/deletions/insertions/ref_length
+  kept on every `ClipResult`, not just the rate) -- sum of errors / sum of reference
+  length across the group, never the mean of each clip's own rate. Verified directly in
+  `tests/test_benchmark_run.py`'s `CorpusAggregationTests`: two synthetic EN clips with
+  very different reference lengths (1 word, fully wrong vs. 10 words, perfect) give a
+  summary WER of 1/11 = 0.0909 (sum of errors / sum of ref words), explicitly asserted
+  `assertNotAlmostEqual` against 0.5 (the mean of the two per-clip rates, which this is
+  NOT). RTF is similarly a corpus ratio (sum of STT processing ms / sum of audio
+  duration), not a mean of per-clip RTFs. Latency (`stt_wait_ms`/`total_ms`) uses
+  `benchmark.metrics.latency_stats()` (p50/p90/p95/max) over the group's raw per-clip
+  values, which is a distribution summary, not a "rate", so the sum-vs-mean question
+  does not apply there.
+- Streaming-vs-batch is a real code-path difference, not just a config flag: asserted in
+  `tests/test_benchmark_run.py`'s `StreamingVsBatchCodePathTests` on the fake
+  transcriber's own recorded call pattern -- batch calls `transcribe()` exactly once with
+  the clip's full audio length; streaming calls it with a VAD-trimmed segment strictly
+  shorter than the full clip (for a silence-speech-silence test clip, using the real,
+  model-free `EnergyVAD` -- no onnxruntime/Silero needed for this deterministic test).
+- `python -m benchmark.llm_bench --models m1,m2,... [--timeout 30]`: runs the real
+  `vaani.dictation.postprocess.PostProcessor` (rule cleaner + the named Ollama model, via
+  `OllamaLLM`) over real transcripts from the newest `benchmark.run` results JSON in
+  `--results-dir` (default `benchmark/results`) if one exists and has any non-empty
+  `raw_text`, else the benchmark sentence set's own reference texts (documented
+  fallback); reports median/p90/p95/max latency (`PostProcessor`'s own `llm_ms`, i.e. the
+  LLM call itself, not cleanup/dictionary overhead), a fallback-reason count, and sample
+  outputs, per model. Like `tests/live_postprocess.py`, this is REAL-OLLAMA-dependent and
+  never run by CI/the automated suite -- tests cover only its pure argument-parsing/
+  text-selection/aggregation/reporting logic with `tests.fakes.FakeLLM`.
+- Both `--help` commands verified heavy-import-free (no `faster_whisper`/`onnxruntime`/
+  `sounddevice` loaded) via a real subprocess, the same pattern
+  `tests/test_dictation_cli.py`'s `NoHeavyImportsForHelpTests` already uses for
+  `python -m vaani.dictation`. A dry run over 3 generated WAVs (silence+tone+silence,
+  real `EnergyVAD`, `tests.fakes.FakeTranscriber`/`FakeLLM`) was also smoke-tested by
+  hand end-to-end through `run_benchmark()` + `write_csv`/`write_json`, producing valid
+  CSV/JSON with sane per-clip and per-language-group numbers.
+- Decisions recorded in docs/DECISIONS.md (6 entries): batch mode bypasses
+  `DictationSession` entirely (calls `WhisperTranscriber`/`PostProcessor` directly);
+  `build_session()` bypassed in favor of building `DictationSession` directly, so
+  `compute_type` can be config-controlled (float32 for the quantization config); "forced"
+  language mode maps "mixed" clips to auto-detect; a bad/unreadable clip is skipped (not
+  fatal) and excluded from the summary; exactly 6 config files shipped despite the
+  files-only list's "7" (a prompt miscount against its own enumerated list).
+- Risks/open questions for 4E (report/docs, which reads these results files): `run.py`
+  has never been run against real recorded clips or a real faster-whisper/Ollama install
+  (neither is available in this sandbox -- `faster_whisper` isn't even installed here;
+  `onnxruntime` is, so `SileroVAD` does construct, but was never exercised by `run.py`'s
+  own tests, which always inject `EnergyVAD` for determinism) -- the owner's first real
+  run is the actual first end-to-end test of the whole pipeline wiring (VAD selection,
+  `WhisperTranscriber` construction with a non-default `compute_type`, real segment
+  timings). `llm_bench.py`'s results-file auto-discovery picks the single newest
+  `*.json` in `--results-dir` by mtime -- if the owner runs more than one config before
+  `llm_bench`, it silently picks whichever finished most recently, not necessarily the
+  one 4E's report will feature most prominently; `--results <path>` is there to pin it
+  explicitly. No WER/CER/latency number anywhere in this commit is measured -- the
+  configs and code are real and tested with fakes, but every number in a real
+  `benchmark/results/*.csv`/`.json` (gitignored indirectly: `benchmark/data/` already is,
+  `benchmark/results/` is not, since .gitignore was out of this part's file list -- 4E or
+  the owner may want to add it) only exists once the owner actually records clips and
+  runs this harness.
+- Push: see the "P4D: benchmark runner and LLM bench" commit itself for the push result.

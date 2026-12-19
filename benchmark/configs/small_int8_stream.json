@@ -1,0 +1,10 @@
+{
+  "_comment": "Config JSON schema, see the top of benchmark/run.py for the full doc: name (must match the file's stem, used in output filenames), whisper_model (faster-whisper model size), compute_type (faster-whisper compute_type), beam_size (positive int), streaming (true: live VAD/segmenter path via DictationSession; false 'batch': one whole-clip Transcriber.transcribe() call, bypassing DictationSession), llm_enabled (run PostProcessor's LLM stage), llm_model (optional, only used if llm_enabled), language_mode ('forced': pass the clip's own manifest lang to Whisper, 'mixed' clips fall back to auto; 'auto': always let Whisper auto-detect).",
+  "name": "small_int8_stream",
+  "whisper_model": "small",
+  "compute_type": "int8",
+  "beam_size": 1,
+  "streaming": true,
+  "llm_enabled": false,
+  "language_mode": "forced"
+}

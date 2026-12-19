@@ -362,3 +362,120 @@ actually produce is enough to be useful without inviting silent false "correctne
 Why safest/simplest to change later: `SPELLING_VARIANTS` is one small, exported,
 module-level dict; 4D/4E or the owner can add entries (or pass
 `apply_variants=False` to disable the whole mapping) without touching `wer()`/`cer()`.
+
+## 2026-12-19 -- P4D: "batch" (non-streaming) bypasses DictationSession entirely
+The part file's "streaming true/false" schema field needs a concrete, DictationSession-
+API-compatible meaning for "batch". `DictationSession` (1A-1G/2's public API) has no
+non-streaming mode at all -- `begin()`/`feed()`/`end()` always go through the live VAD +
+`Segmenter` + `StreamingTranscriber` path; there is no constructor flag or method that
+skips segmenting and transcribes a whole buffer in one call. Decision: `benchmark.run`'s
+"batch" configs (`small_float32_batch`, `small_int8_batch`) never construct a
+`DictationSession` at all -- they call `WhisperTranscriber.transcribe()` directly, once,
+on the clip's whole audio array, then run the real `vaani.dictation.postprocess
+.PostProcessor` (rule cleaner, optional LLM) on that one transcript -- exactly the
+"you may call the Transcriber/WhisperTranscriber directly for the batch configs
+instead" option the part file itself names. A `sleep(audio_duration_s / speed)` still
+elapses before the single transcribe call, so "total latency" stays comparable across
+streaming and batch configs (both pay for the time the clip takes to be spoken before
+any STT result exists).
+Alternatives considered: (a) add a new non-streaming mode to `DictationSession` itself
+-- rejected, `DictationSession`/`StreamingTranscriber`/`Segmenter` are out of this
+part's file list (2A-2G, not 4D) and a real product mode nobody asked for; (b) still go
+through `DictationSession.begin()/feed()/end()` for "batch" but feed the VAD a forced
+"always speech" signal so the whole clip becomes one segment -- rejected as a more
+convoluted way to reach the same whole-clip-one-shot behavior, and it would still pay
+every bit of `StreamingTranscriber`'s queue/worker-thread overhead the part file's own
+comparison (streaming vs. batch latency) wants to isolate away.
+Why safest/simplest to change later: the whole decision is two small functions,
+`_run_streaming_clip`/`_run_batch_clip` in `benchmark/run.py`, selected by one
+`if config["streaming"]:` branch in `run_benchmark()`; a future real non-streaming
+`DictationSession` mode only needs `_run_batch_clip` rewritten to use it, with no
+change to `ClipResult`, the config schema, or any other part of this module.
+
+## 2026-12-19 -- P4D: `build_session()` bypassed for a config-controlled `compute_type`
+`vaani.dictation.pipeline.build_session()` hardcodes
+`WhisperTranscriber(whisper_model, device="cpu", compute_type="int8", ...)` -- its own
+`whisper_model` keyword only controls model *size*; `DictationConfig` has no whisper
+model/compute-type field at all (only `beam_size`). The part file's config schema
+("whisper model, compute type, beam size") needs float32 for the quantization-
+comparison config (`small_float32_batch`), which `build_session()` cannot produce.
+Decision: `benchmark.run` never calls `build_session()`; it reproduces its
+VAD-selection (`SileroVAD`, falling back to `EnergyVAD`) and LLM-availability
+(`OllamaLLM(...).available()`) logic itself in `_default_vad_factory`/
+`_default_llm_factory`, but constructs `WhisperTranscriber` with the config's own
+`compute_type`, and builds `DictationSession` directly (never through `build_session`).
+`dictionary=None` throughout, always -- a benchmark run must never teach the owner's
+real on-disk dictionary from benchmark sentences.
+Alternatives considered: adding a `compute_type` parameter to `build_session()` itself
+-- rejected because `vaani/dictation/pipeline.py` is out of this part's file list, and
+`build_session()` is also Phase 2's real app factory (`python -m vaani dictate`), whose
+existing contract (always int8) this part has no reason to change.
+Why safest/simplest to change later: if `build_session()` ever grows a `compute_type`
+parameter, `benchmark/run.py`'s `_default_transcriber_factory`/`_default_vad_factory`/
+`_default_llm_factory` can be deleted in favor of calling it directly, with no change
+to `run_benchmark()`'s own signature (they are already injected as `Factory` callables
+for exactly this kind of future swap, and for tests' `FakeTranscriber`/`FakeLLM`).
+
+## 2026-12-19 -- P4D: "forced" language mode maps a "mixed" clip to auto-detect
+The config schema's `language_mode: "forced"` passes a clip's own manifest `lang` to
+Whisper as a per-clip language override -- straightforward for `en`/`hi`/`gu`, but a
+`mixed` clip (Hinglish/Gujlish, see docs/DECISIONS.md's P4A entry) has no single
+language to force; `DictationConfig.language`/`WhisperTranscriber.transcribe(language=)`
+both expect one BCP-47-ish code or `None` (auto-detect), never a "mixed" value (and
+`DictationConfig`'s own validation rejects any value outside `{None, "en", "hi", "gu"}`
+for its `language` field). Decision: `_language_for_clip("forced", "mixed")` returns
+`None` (auto-detect), exactly like `language_mode: "auto"` would for that one clip.
+Alternatives considered: (a) raise/skip "mixed" clips entirely under "forced" mode --
+rejected, it would silently shrink the benchmark corpus for every "forced" run with no
+real benefit; (b) force a single guessed language (e.g. always "hi") for "mixed" clips
+-- rejected, actively wrong for a Gujarati-English mixed sentence and would bias
+Whisper's decoding away from the actual spoken content.
+Why safest/simplest to change later: the whole rule is the one-line `if clip_lang in
+("en", "hi", "gu"): return clip_lang` / `return None` fallback in `_language_for_clip()`
+(`benchmark/run.py`); a future per-script language guess for "mixed" clips only needs to
+change that one function.
+
+## 2026-12-19 -- P4D: a bad/unreadable clip is skipped, not fatal, for the whole run
+`benchmark.metrics.latency_stats()`/`real_time_factor()` raise `ValueError` on empty
+input / non-positive audio duration (per docs/OVERNIGHT_LOG.md's P4C risk note, left as
+"4D's choice"); separately, a single clip's WAV can be missing/corrupt, or the real
+pipeline can raise for a clip-specific reason. Decision: `run_benchmark()` catches any
+exception from running or scoring one clip, records it as that `ClipResult`'s `error`
+field (with `wer_raw`/`cer_raw`/`wer_final`/`cer_final`/latency fields all `None`), logs
+it, and continues with the rest of the manifest -- the per-language-group summary
+(`_summarize_group`) excludes any clip with `error is not None` from both its
+`scored_clip_count` and every aggregate, so one bad clip never corrupts the corpus-level
+WER/CER or crashes an otherwise-successful run of 99 other clips.
+Alternatives considered: aborting the whole run on the first clip-level exception --
+rejected as needlessly fragile for a harness whose whole point is running unattended
+over up to 100 real recorded clips, any one of which (a corrupt WAV, a clip the owner
+somehow didn't finish recording) is a realistic, recoverable failure mode, not a reason
+to lose every other clip's real numbers.
+Why safest/simplest to change later: one `try/except Exception` around the per-clip
+dispatch in `run_benchmark()`, and the `error is not None` filter in two call sites in
+`_summarize`/`_summarize_group`; promoting specific exception types back to fatal later
+is a narrower `except` clause in one place.
+
+## 2026-12-19 -- P4D: exactly 6 config files shipped, not 7
+The part file's own parts list says "benchmark/configs/*.json" and separately its
+files-only list says "benchmark/configs/ (all 7 JSON files)", but the bullet actually
+enumerating which configs to ship names exactly 6: `tiny_int8_stream`,
+`base_int8_stream`, `small_int8_stream` (3 model sizes), `small_float32_batch`
+(quantization comparison), `small_int8_batch` (streaming-vs-batch comparison),
+`small_int8_llm` (LLM on/off comparison) -- each one named for a specific, stated
+comparison. Decision: ship exactly these 6; the "7" in the files-only list is treated
+as a miscount in the prompt, not an instruction to invent a 7th comparison nobody
+asked for and that wouldn't correspond to anything in the part's own acceptance
+criteria. `tests/test_benchmark_run.py`'s `test_every_shipped_config_loads_and_has_7_files`
+(name kept for traceability to this decision) asserts the directory holds exactly
+these 6, by name, so a future addition is a deliberate, visible test change, not a
+silent drift.
+Alternatives considered: inventing a plausible 7th config (e.g. a `medium` model size,
+or a `small_int8_stream` + different beam size) -- rejected as guessing a requirement
+nobody actually stated, when the enumerated list is unambiguous and already covers
+every comparison the part's acceptance criteria name (size, quantization, streaming-
+vs-batch, LLM on/off).
+Why safest/simplest to change later: `benchmark/configs/*.json` is a plain directory of
+independent JSON files; adding a 7th (or an 8th) config later is purely additive and
+needs no code change in `benchmark/run.py` itself, only an update to the one test's
+expected name set above.

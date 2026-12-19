@@ -1,0 +1,10 @@
+{
+  "name": "small_int8_llm",
+  "whisper_model": "small",
+  "compute_type": "int8",
+  "beam_size": 1,
+  "streaming": true,
+  "llm_enabled": true,
+  "llm_model": "llama3.2:3b",
+  "language_mode": "forced"
+}
