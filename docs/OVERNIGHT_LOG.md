@@ -719,3 +719,63 @@ visible, not silent. Only the one defect above required a code change.
 - Owner: nothing new to test live yet (pure logic plus fakes, no Win32/mic/network
   reached); the first owner-visible effect of this part is once 5C/5D wire `Engine` into
   `python -m vaani serve` and it can actually be started for real.
+
+## P5C: API server
+- [x] `vaani/server/api.py`, `tests/test_server_api.py`: done, +39 tests (948 total
+  unittest tests passing, 10 skipped -- same 10 as baseline, no new skips), `python
+  tests/test_intent.py` OK. Ran directly in the main checkout (branch `overnight`, commit
+  `0baea73` at start), no other agent in this directory.
+- `create_app(engine, token, *, settings_store, history_store, allowed_origins=...,
+  dictionary_factory=None) -> FastAPI`: builds the ASGI app only -- binding to
+  127.0.0.1, port selection and writing `session.json` are 5D's job. Auth: every route but
+  `GET /health` requires `Authorization: Bearer <token>`; WebSocket `/events` takes
+  `?token=` or a first-message fallback (see docs/DECISIONS.md). CORS restricted to the
+  four Tauri/Vite origins by default, configurable via `allowed_origins`.
+- Endpoints: `GET /health` (no auth); `GET /status`; `POST /engine/{start,stop,restart,
+  pause,resume}`; `GET /devices`; `GET /settings` (returns `SettingsStore.load()`, see
+  DECISIONS.md); `PATCH /settings` (-> `{settings, needs_restart}`, `ValueError` from
+  `SettingsStore.patch()` -> 400); `GET/POST/DELETE /dictionary` (a dedicated
+  `Dictionary(dictionary_path())` this module opens itself, not through `Engine`); `GET
+  /history`, `DELETE /history/{id}`, `DELETE /history`; `POST /transcribe-file` (multipart
+  WAV, 20 MB limit, a brand-new one-shot `DictationSession` via `build_session()` per call
+  -- never the live `Engine`, so it works even while the engine is stopped; see
+  DECISIONS.md for why). All errors (auth, validation, not-found, and any unexpected
+  exception) are normalized to JSON `{error, detail}` via three exception handlers; the
+  catch-all handler logs the real exception server-side and never returns its message.
+- Found and fixed one real bug before writing the test for it: `/transcribe-file`'s own
+  400 response for an unreadable upload originally included `read_wav()`'s exception text
+  verbatim, which embeds the server's own temporary file path (e.g.
+  `/tmp/tmp1j5hi0c8.wav: not a readable PCM WAV file ...`) -- a direct violation of "never
+  leak a path". Fixed: the real exception is logged server-side only; the client gets a
+  fixed, path-free detail string. `TranscribeFileTests.test_invalid_wav_is_400_without_
+  leaking_a_path` regression-tests this.
+- `Engine`'s own `subscribe()`/`unsubscribe()`/`Subscription` shape (flagged by 5B as
+  provisional) is used exactly as it stands, duck-typed: `api.py` only ever calls
+  `engine.subscribe()` / `.queue.get(timeout=...)` / `engine.unsubscribe(subscription)`,
+  never touching `_SubscriberQueue` internals directly, so a reshaped `Subscription` later
+  needs no change here as long as that three-call contract holds.
+- Decisions recorded in docs/DECISIONS.md (6 entries): `create_app`'s two extra store
+  parameters; dictionary/`/transcribe-file` bypassing the live Engine by design; `GET
+  /settings` returning `load()` not `effective()`; the WebSocket auth/first-message shape;
+  the WebSocket test approach (`TestClient.websocket_connect`, not a real `uvicorn` thread
+  -- the installed `httpx` has no WebSocket support and `websockets` is not an allowed
+  dependency); `python-multipart` added to `requirements.txt` as a dependency beyond the
+  master's pre-authorized `fastapi`/`uvicorn`/`httpx` list, since Starlette's multipart
+  upload handling has a hard runtime dependency on it.
+- Risks/open questions for 5D (CLI + docs, which starts the real `uvicorn` process and
+  writes `session.json`): (1) this module never runs `create_app`'s FastAPI `lifespan`
+  itself (that only happens under a real ASGI server or `TestClient` used as a context
+  manager) -- 5D's real `uvicorn.run()` will trigger it normally, closing this module's own
+  `Dictionary` on shutdown, but this is untested against a real server process, only
+  against `TestClient` directly; (2) `/transcribe-file` rebuilds the whole pipeline (Whisper
+  model load included) on every call with no caching -- fine for occasional manual testing,
+  likely too slow if the desktop app ever calls it repeatedly; (3) running the engine and
+  calling `/transcribe-file` at the same time opens two separate SQLite connections to the
+  same `dictionary.db` (see DECISIONS.md) -- never hit a real failure in testing, but not
+  stress-tested for concurrent writes either; (4) the WebSocket test coverage is entirely
+  via `TestClient`'s in-process transport, never a real socket/real `uvicorn` -- 5D's own
+  manual "connect with a small test client" owner check is the first time this protocol
+  will be exercised over a real network connection.
+- Owner: nothing new to test live yet (pure logic plus fakes, no Win32/mic/network/real
+  server reached); the first owner-visible effect is once 5D's `python -m vaani serve`
+  actually starts this app with uvicorn.

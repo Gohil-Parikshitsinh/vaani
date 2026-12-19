@@ -694,3 +694,128 @@ Why safest/simplest to change later: one boolean flag and one `if` in
 `Engine._start_and_run()`'s `else` branch; covered directly by
 `ErrorPathTests.test_three_consecutive_audio_errors_are_reported_as_an_engine_error` in
 `tests/test_server_engine.py`.
+
+## 2026-12-19 -- P5C: `create_app`'s signature adds `settings_store`/`history_store`
+The part file's own sketch was `create_app(engine, token, *, allowed_origins)`. `Engine`
+(5B, not to be edited by this part) exposes no public getter for the `SettingsStore`/
+`HistoryStore` it was built with (`self._settings_store`/`self._history_store` are private),
+yet `GET/PATCH /settings`, `GET /history`, `DELETE /history/{id}`, `DELETE /history` all
+need exactly those two objects.
+Decision: `create_app(engine, token, *, settings_store, history_store, allowed_origins=...,
+dictionary_factory=None)` -- both stores passed in explicitly, as required keyword
+arguments.
+Alternatives considered: (a) reach into `engine._settings_store`/`engine._history_store`
+directly -- rejected, relies on another part's private attributes staying named exactly
+that, and the P5B log already flags `Engine`'s own provisional surface as something 5C
+should treat carefully rather than lean on harder than documented; (b) add public
+`settings_store`/`history_store` properties to `Engine` -- rejected, this part's own
+instructions say not to edit `vaani/server/engine.py` even for a change like this (flagged
+in the FINAL REPORT instead, for 5B/later to consider).
+Why safest/simplest to change later: 5D already has to construct both stores to build
+`Engine` in the first place (`Engine(settings_store, history_store, ...)`), so passing them
+again to `create_app` costs it nothing; if a later part gives `Engine` public accessors,
+`create_app`'s two extra parameters can just default to reading them off `engine` instead,
+with no test needing to change (the fake `Engine` test double already stands in for
+whatever shape is chosen).
+
+## 2026-12-19 -- P5C: dictionary/`/transcribe-file` bypass the live Engine by design
+Both `GET/POST/DELETE /dictionary` and `POST /transcribe-file` must work even while the
+engine is stopped/paused (an explicit requirement for `/transcribe-file`, and simply more
+useful for `/dictionary` -- editing the user's dictionary should not require dictation to be
+running). Decision: `create_app` opens its own `vaani.dictation.dictionary.Dictionary`
+instance (via `dictionary_factory`, default `Dictionary(dictionary_path())`, closed on app
+shutdown) for the dictionary endpoints, and `/transcribe-file` builds a brand new, one-shot
+`DictationSession` per request via `build_session()` (the same real factory the file CLI,
+`python -m vaani.dictation FILE.wav`, already uses) rather than touching `engine` at all.
+Consequence accepted: while the engine is running, two separate SQLite connections to the
+same `dictionary.db` file exist at once (this module's own `Dictionary` and the one
+`real_factory` built inside the running `DictationApp`'s session) -- SQLite's own file
+locking makes concurrent reads safe and makes a same-millisecond write collision merely a
+transient "database is locked" retry case, not a correctness bug, but this is a real,
+previously-nonexistent seam between 5C and 5B/the live engine. `/transcribe-file` reloads
+Whisper (and re-checks Ollama availability) on every single call -- no caching -- which is
+slow but keeps this endpoint's state entirely request-scoped.
+Alternatives considered: (a) route dictionary/transcribe-file operations through `engine`
+somehow -- rejected, `Engine`'s public surface has no dictionary accessor and no "run this
+one WAV through the pipeline" method, and the explicit requirement is that this works when
+the engine is NOT running; (b) cache a warmed-up `DictationSession` across
+`/transcribe-file` calls -- rejected for this part: the settings (`whisper_model`,
+`llm_enabled`, ...) a later call should use can change between calls (via `PATCH
+/settings`), and a cached session built from stale settings would silently ignore that.
+Why safest/simplest to change later: a 5D/future part can add a cache keyed on the
+effective-settings tuple without changing this endpoint's request/response shape at all.
+
+## 2026-12-19 -- P5C: `GET /settings` returns `SettingsStore.load()`, not `effective()`
+Decision: `GET /settings` returns the file+defaults layer (`SettingsStore.load()`); `PATCH
+/settings` only ever writes that same layer. `/transcribe-file` uses `effective()` instead
+(language/llm/model), since it must reflect what a real session would actually run with,
+env vars and all.
+Alternatives considered: `GET /settings` returning `effective()` -- rejected, since an
+environment variable override would then show the user a value that `PATCH /settings`
+cannot actually change (the PATCH always writes the file layer and would appear to silently
+fail to take effect, confusing any future desktop-app settings screen).
+Why safest/simplest to change later: a one-line swap (`load()` -> `effective()`) if 5D/the
+desktop app turns out to want the merged view instead; no other code depends on which one
+`GET /settings` returns.
+
+## 2026-12-19 -- P5C: WebSocket auth and first-message shape
+The part file says the WebSocket token may come via `?token=` query param "or first
+message" without specifying the first message's shape, or what close code/status an
+auth failure should use (a WebSocket handshake has no HTTP-style 401 once a query-string
+rejection isn't being used).
+Decision: a query `?token=` that does not match is rejected by closing the connection
+*before* accepting it (`websocket.close(code=1008)`, the standard "policy violation" close
+code -- the closest WS equivalent to HTTP 401). With no query token, the connection is
+accepted and the server waits (bounded, 5s) for the client's first text frame: if it parses
+as JSON with a string `"token"` field, that value is checked; otherwise the raw text itself
+is treated as the token. Either way, a mismatch (or a timeout) closes the connection with
+the same 1008 code.
+Alternatives considered: requiring strictly `{"token": "..."}` JSON for the first message
+-- rejected, a plain-text token is a strictly simpler client-side contract and this module
+can accept both for roughly the same code; rejecting a missing query token immediately
+(before accepting) -- rejected, "first message" in the part file implies the connection
+must be allowed to reach that stage first.
+Why safest/simplest to change later: `_extract_token_from_first_message()` is one small,
+pure function entirely isolated from the accept/close control flow; changing the accepted
+shape later touches nothing else.
+
+## 2026-12-19 -- P5C: WebSocket test approach -- `TestClient.websocket_connect`, not a real `uvicorn` thread
+The part file's default ask was "one test starts a real `uvicorn` server on a random port
+in a background thread", but prefers `TestClient.websocket_connect` whenever a real
+WebSocket client would need a new dependency. The environment's installed `httpx` (0.29.0)
+has no WebSocket support at all (`hasattr(httpx, "WebSocket")` is `False`), and the
+`websockets` package is deliberately not installed (and not on the allowed-dependency
+list). Decision: use FastAPI's `TestClient.websocket_connect` (an in-process ASGI
+transport, needing no real socket, thread or extra dependency) for every WebSocket test in
+`tests/test_server_api.py`.
+Alternatives considered: a minimal hand-rolled WebSocket client over a raw `socket` (the
+RFC 6455 handshake plus frame (un)masking) against a real `uvicorn.Server` thread --
+rejected as meaningfully more code and risk (a hand-rolled frame parser is exactly the kind
+of thing that can be subtly wrong) for no behavioral difference `TestClient` does not
+already cover: the ASGI `receive`/`send` contract `events_ws` is written against is
+identical either way, so a real socket would mostly be testing `uvicorn`/the OS network
+stack, not this module's own code.
+Why safest/simplest to change later: if a real end-to-end WS test is wanted later (e.g. to
+also exercise 5D's actual `uvicorn.run()` call), it is a new, additional test file, not a
+rewrite of this one.
+
+## 2026-12-19 -- P5C: `python-multipart` added to requirements.txt (third new dependency)
+The master prompt's SAFETY section pre-authorizes exactly `fastapi`, `uvicorn`, `httpx` as
+new dependencies for Phase 5, but this part's own acceptance criteria explicitly require a
+"multipart WAV upload" endpoint (`POST /transcribe-file`). FastAPI/Starlette's multipart
+and form-data parsing (`UploadFile`/`File(...)`, and `Request.form()` under the hood) has a
+hard runtime dependency on the `python-multipart` package in every version of Starlette
+used here -- without it, the endpoint compiles and imports fine but raises at the first
+actual request (`AssertionError: The python-multipart library must be installed...`).
+Decision: add `python-multipart` to `requirements.txt` as a third new dependency, beyond
+the three the master's SAFETY section names, and flag this explicitly rather than silently
+expanding the allowed-dependency list.
+Alternatives considered: hand-rolling a minimal multipart/form-data parser to avoid the new
+dependency -- rejected as a meaningfully riskier amount of new, security-sensitive parsing
+code (untrusted file upload bodies) for a well-known, small, pure-Python, already-vetted
+library that is a direct, structural requirement of the literal feature this part was asked
+to build; accepting raw (non-multipart) bytes instead -- rejected, the part file explicitly
+asks for "multipart WAV upload".
+Why safest/simplest to change later: one line in `requirements.txt`; if the owner prefers
+the raw-bytes-body alternative instead, `/transcribe-file`'s body-parsing is three lines
+and does not touch any other endpoint.
