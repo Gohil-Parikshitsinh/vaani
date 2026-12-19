@@ -1076,3 +1076,42 @@ Why safest/simplest to change later: none of these choices touch the backend con
 the dictionary gaps are backend facts documented rather than papered over (fixable later
 by extending `GET /dictionary`'s response shape, a backend change, not a frontend one),
 and the settings/UI choices are presentational, changeable without touching `vaani/server/`.
+
+## 2026-12-19 -- P6C: ureq over reqwest, overlay as a second web window, externalBin deferred
+- **HTTP client: `ureq` instead of `reqwest`** for the tray's own backend calls
+  (pause/resume, language patch, status poll). These are occasional, blocking,
+  fire-and-forget calls made from a background thread, never the UI/event-loop thread, so
+  there is no reason to pull in an async runtime (`tokio`, which `reqwest` needs) just for
+  that. Alternative: `reqwest` for consistency if a future part needs async HTTP --
+  rejected as speculative; add it then if it's actually needed.
+- **Overlay window built as a second window loading the same React/Vite bundle**, not a
+  parallel Rust-side WebSocket client and not native Rust UI. One source of truth for
+  `/events` parsing (the existing `VaaniEventsClient`) rather than two independent
+  implementations of the same event schema that could drift apart. The two windows (main
+  app vs. overlay) are told apart by Tauri's window label (`getCurrentWindow().label`),
+  not a URL hash/query string on `WebviewUrl::App` -- a label is a stable, documented
+  Tauri v2 concept across both `tauri dev` and a bundled build, where hash/query handling
+  on an `App`-sourced webview URL was unverified territory not worth risking.
+- **`tauri.conf.json`'s `bundle.externalBin` deliberately left unset for the packaged
+  sidecar** -- empirically confirmed in this sandbox that `tauri-build` hard-fails
+  `cargo check`/`build` if the referenced sidecar binary file doesn't exist on disk for
+  the current target triple. Setting it now would break `cargo check` (including 6D's own
+  Windows CI) for every build until Phase 7 actually produces
+  `binaries/vaani-backend-<target-triple>(.exe)`. The Rust-side packaged-path resolution
+  already matches the exact filename convention Phase 7 needs; Phase 7 only needs to add
+  the one `externalBin` line once the binary exists.
+- **`tauri-plugin-shell` added then removed**: its `Command::sidecar()` spawn abstraction
+  doesn't expose `CREATE_NEW_PROCESS_GROUP` on Windows (confirmed by reading the installed
+  crate's source: its own "process group" support is `CREATE_SUSPENDED` + a Win32 job
+  object, a different mechanism, not what graceful `CTRL_BREAK_EVENT` shutdown needs).
+  Using `std::process::Command` directly for both dev and packaged-mode spawns keeps one
+  consistent, fully-controlled path instead of mixing the plugin's abstraction for one
+  mode and raw `std::process` for the other.
+- **Autostart/log-folder exposed via custom Tauri commands**, not `tauri-plugin-
+  autostart`'s own JS bindings -- avoids a new npm dependency (the task's "no new npm
+  dependencies" instruction for this part) while still using the plugin's Rust-side API.
+Why safest/simplest to change later: `ureq`/overlay-as-web-window/custom-commands are all
+narrow, inspectable choices with no lock-in (swappable for `reqwest`/a native overlay/the
+plugin's JS bindings later without touching the backend or the event schema); the
+`externalBin` deferral is the one genuinely load-bearing judgment call, documented at the
+exact line Phase 7 needs to change, specifically so the deferral is easy to find and undo.

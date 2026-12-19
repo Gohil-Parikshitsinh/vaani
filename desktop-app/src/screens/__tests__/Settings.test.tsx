@@ -116,11 +116,14 @@ describe("Settings", () => {
     expect(await screen.findByText(/Elapsed: 120ms/)).toBeInTheDocument();
   });
 
-  it("renders the 'start with Windows' toggle as disabled with a coming-soon hint", async () => {
+  it("renders the 'start with Windows' toggle as disabled outside a Tauri runtime", async () => {
     render(<Settings apiClient={makeClient()} />);
     await screen.findByDisplayValue("ctrl+win");
+    // jsdom (this test environment) has no `__TAURI_INTERNALS__` marker, so `isTauriRuntime()`
+    // is false and the toggle stays disabled -- the real desktop app enables it once
+    // `get_autostart_enabled` resolves (src-tauri/src/autostart.rs).
     const toggle = screen.getByRole("checkbox", { name: /Start with Windows/ });
     expect(toggle).toBeDisabled();
-    expect(screen.getByText("Coming soon")).toBeInTheDocument();
+    expect(screen.getByText("Only available in the desktop app")).toBeInTheDocument();
   });
 });

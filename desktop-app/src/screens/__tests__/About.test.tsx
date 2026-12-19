@@ -43,9 +43,13 @@ describe("About", () => {
     expect(screen.getByText("0.1.0")).toBeInTheDocument();
   });
 
-  it("renders the log-folder button as disabled with a coming-soon label", () => {
+  it("renders the log-folder button as disabled outside a Tauri runtime", () => {
     render(<About apiClient={makeClient()} session={SESSION} />);
-    expect(screen.getByRole("button", { name: /coming soon/i })).toBeDisabled();
+    // jsdom (this test environment) has no `__TAURI_INTERNALS__` marker, so `isTauriRuntime()`
+    // is false and the button stays disabled -- the real desktop app enables it and wires it to
+    // the `open_log_folder` Tauri command (src-tauri/src/session.rs).
+    expect(screen.getByRole("button", { name: /open log folder/i })).toBeDisabled();
+    expect(screen.getByText("Only available in the desktop app")).toBeInTheDocument();
   });
 
   it("uploads a WAV file and shows the transcription result", async () => {

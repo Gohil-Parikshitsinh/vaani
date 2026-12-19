@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window. TODO(6C): add the permission for whatever custom `read_session_file` / sidecar / tray commands are registered, scoped to this window.",
+  "description": "Capability for the main window: the baseline core permission set plus this app's own (non-plugin) commands -- session discovery, the About screen's \"open log folder\" button, sidecar status polling, and the Settings screen's autostart toggle.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-read-session-file",
+    "allow-open-log-folder",
+    "allow-sidecar-status",
+    "allow-get-autostart-enabled",
+    "allow-set-autostart-enabled"
+  ]
 }

@@ -5,9 +5,26 @@ import { Toggle } from "../components/Toggle";
 import { Field } from "../components/Field";
 import { ApiError } from "../api/errors";
 import { buildSilentWav } from "../api/wav";
+import { isTauriRuntime } from "../api/session";
 import type { VaaniApiClient } from "../api/client";
 import type { Device, Settings as SettingsType, ToneProfile } from "../api/types";
 import "./Settings.css";
+
+/**
+ * "Start with Windows" (TODO(6C) seam): thin wrappers around the two custom Tauri commands
+ * `src-tauri/src/autostart.rs` registers, which themselves wrap `tauri-plugin-autostart`'s Rust
+ * API -- no `@tauri-apps/plugin-autostart` npm package needed (see this part's final report for
+ * why). Outside a Tauri runtime (browser dev mode) these are never called.
+ */
+async function readAutostartEnabled(): Promise<boolean> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<boolean>("get_autostart_enabled");
+}
+
+async function writeAutostartEnabled(enabled: boolean): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("set_autostart_enabled", { enabled });
+}
 
 const WHISPER_MODELS = ["tiny", "base", "small", "medium", "large-v3"];
 const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -37,7 +54,33 @@ export function Settings({ apiClient }: SettingsProps) {
   const [newToneProfile, setNewToneProfile] = useState<ToneProfile>("neutral");
   const [testSpeedResult, setTestSpeedResult] = useState<string | null>(null);
   const [testSpeedRunning, setTestSpeedRunning] = useState(false);
+  const [autostartSupported, setAutostartSupported] = useState(false);
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
   const loaded = useRef(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      // Browser dev mode (`npm run dev` with no Tauri runtime): there is no OS-level autostart
+      // to control, so the toggle stays disabled rather than silently doing nothing.
+      return;
+    }
+    readAutostartEnabled().then(
+      (enabled) => {
+        setAutostartSupported(true);
+        setAutostartEnabled(enabled);
+      },
+      () => {},
+    );
+  }, []);
+
+  async function handleAutostartToggle(enabled: boolean) {
+    setAutostartEnabled(enabled);
+    try {
+      await writeAutostartEnabled(enabled);
+    } catch {
+      setAutostartEnabled(!enabled); // revert on failure
+    }
+  }
 
   useEffect(() => {
     apiClient.getSettings().then((s) => {
@@ -328,9 +371,13 @@ export function Settings({ apiClient }: SettingsProps) {
       </Card>
 
       <Card title="Startup">
-        {/* TODO(6C): no backend support exists for this yet -- wire this toggle to Tauri's
-            autostart plugin (src-tauri) and enable it once that plugin is in place. */}
-        <Toggle label="Start with Windows" checked={false} onChange={() => {}} disabled hint="Coming soon" />
+        <Toggle
+          label="Start with Windows"
+          checked={autostartEnabled}
+          onChange={(v) => void handleAutostartToggle(v)}
+          disabled={!autostartSupported}
+          hint={autostartSupported ? undefined : "Only available in the desktop app"}
+        />
       </Card>
     </div>
   );

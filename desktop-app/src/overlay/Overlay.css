@@ -1,0 +1,46 @@
+/* The overlay window itself is transparent (src-tauri/src/overlay.rs); keep the page background
+ * transparent too so only this pill is visible, not a rectangle around it. */
+html,
+body {
+  background: transparent;
+}
+
+.vaani-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: rgba(26, 29, 35, 0.82);
+  color: #ffffff;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.vaani-overlay--listening {
+  box-shadow: 0 0 0 2px var(--color-status-active) inset;
+}
+
+.vaani-overlay--processing {
+  box-shadow: 0 0 0 2px var(--color-status-processing) inset;
+}
+
+.vaani-overlay--error {
+  box-shadow: 0 0 0 2px var(--color-status-error) inset;
+}
+
+.vaani-overlay__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vaani-overlay__label--error {
+  color: #ffd9d2;
+}

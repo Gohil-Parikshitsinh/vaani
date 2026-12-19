@@ -1,11 +1,21 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
+import { isTauriRuntime } from "../api/session";
 import type { VaaniApiClient } from "../api/client";
 import type { EngineStatus, SessionInfo, TranscriptResult } from "../api/types";
 import "./About.css";
 
 const FALLBACK_VERSION = "0.1.0";
+
+/** "Open log folder" (TODO(6C) seam): reveals the one fixed app-data path
+ * `src-tauri/src/session.rs`'s `app_data_dir()` computes (the same path `read_session_file`
+ * reads `session.json` from) in the OS file explorer. Outside a Tauri runtime this is never
+ * called -- the button stays disabled in browser dev mode. */
+async function openLogFolder(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("open_log_folder");
+}
 
 export interface AboutProps {
   apiClient: VaaniApiClient;
@@ -18,11 +28,21 @@ export function About({ apiClient, session }: AboutProps) {
   const [transcribeResult, setTranscribeResult] = useState<TranscriptResult | null>(null);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
   const [transcribing, setTranscribing] = useState(false);
+  const [logFolderError, setLogFolderError] = useState<string | null>(null);
 
   useEffect(() => {
     apiClient.health().then((h) => setVersion(h.version), () => {});
     apiClient.status().then(setStatus, () => {});
   }, [apiClient]);
+
+  async function handleOpenLogFolder() {
+    setLogFolderError(null);
+    try {
+      await openLogFolder();
+    } catch (err) {
+      setLogFolderError(err instanceof Error ? err.message : "could not open the log folder");
+    }
+  }
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -67,12 +87,19 @@ export function About({ apiClient, session }: AboutProps) {
       </Card>
 
       <Card title="Diagnostics">
-        {/* TODO(6C): no backend support exists for this yet -- wire this button to a Tauri
-            shell command that reveals the app-data folder (vaani/server/store.py's
-            app_data_dir()) in the OS file explorer. */}
-        <Button variant="secondary" disabled>
-          Open log folder (coming soon)
+        <Button
+          variant="secondary"
+          onClick={() => void handleOpenLogFolder()}
+          disabled={!isTauriRuntime()}
+        >
+          Open log folder
         </Button>
+        {!isTauriRuntime() && <p className="vaani-about__hint">Only available in the desktop app</p>}
+        {logFolderError && (
+          <p className="vaani-about__error" role="alert">
+            {logFolderError}
+          </p>
+        )}
       </Card>
 
       <Card title="Transcribe a WAV file">

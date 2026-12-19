@@ -1160,3 +1160,57 @@ Verified independently by the orchestrator: `npm run typecheck`/`lint` 0 errors,
 test` 83/83 passed (15 files; up from 6A's 40/7), `npm run build` succeeds. `git status`
 confirms `desktop-app/src-tauri/` untouched (6C's exclusive area) and no file outside
 `desktop-app/` touched. No new npm dependencies added.
+
+## 6C: Tauri shell (Rust) -- done
+Everything in `desktop-app/src-tauri/` (Rust, now split into modules: `session.rs`,
+`sidecar.rs`, `tray.rs`, `http_client.rs`, `overlay.rs`, `autostart.rs`), plus the two
+named `TODO(6C)` seams in `src/screens/Settings.tsx`/`About.tsx`:
+- `read_session_file` Tauri command mirrors `vaani/server/store.py`'s `app_data_dir()`
+  exactly (`VAANI_HOME` override, `%APPDATA%\Vaani` on Windows, `~/.config/vaani`
+  elsewhere), handles a missing or torn/invalid-JSON `session.json` as "not available yet"
+  rather than panicking -- the frontend's existing `readSessionFileViaTauri()` already
+  treats any rejection that way.
+- `SidecarManager`: a dedicated supervisor thread owns the child process exclusively (no
+  shared-mutex-over-Child race), dev mode runs `python -m vaani serve` off PATH, packaged
+  mode resolves the Phase-7 PyInstaller binary's conventional name (untestable until
+  Phase 7 exists -- `tauri.conf.json`'s `externalBin` is deliberately NOT yet set, since
+  `tauri-build` hard-fails `cargo check` if the referenced sidecar file doesn't exist on
+  disk for the current target; a doc comment names the one line Phase 7 should add).
+  Graceful shutdown: `SIGTERM` (unix) / `CTRL_BREAK_EVENT` via `windows-sys` (Windows,
+  spawned under `CREATE_NEW_PROCESS_GROUP`) -- the exact mechanism this same branch's own
+  P5D CI-fix entry already found necessary for `tests/test_server_cli.py`'s real
+  subprocess test, now applied to the real desktop app. Restart-on-crash capped at 3, then
+  an error state surfaced via a `sidecar_status` command + a `sidecar-status` event.
+- Tray icon + menu (Open Vaani / Pause-Resume / Language en-hi-gu / Quit) calling the
+  backend directly over HTTP from Rust (`ureq`, chosen over `reqwest` since these are
+  occasional blocking background-thread calls with no reason to pull in an async
+  runtime); closing the main window hides it to the tray instead of quitting.
+  `tauri-plugin-single-instance` (second launch focuses the existing window) and
+  `tauri-plugin-autostart` (backs the newly-enabled "Start with Windows" toggle) added.
+- Overlay window: frameless/transparent/always-on-top/click-through
+  (`set_ignore_cursor_events(true)`), bottom-center, hidden when idle. Built as a SECOND
+  WINDOW loading the same frontend bundle (a new `src/overlay/` React page) rather than a
+  parallel Rust-side WebSocket client or native Rust UI -- one source of truth for
+  `/events` parsing (`VaaniEventsClient`), the two windows told apart by Tauri's window
+  label (`getCurrentWindow().label`), not a URL hash (unverified territory for
+  `WebviewUrl::App`).
+- `open_log_folder` command reveals the same computed app-data path `read_session_file`
+  resolves (`explorer.exe`/`open`/`xdg-open`) -- one source of truth for that path, not two.
+
+Verified independently by the orchestrator (not just the subagent's word): `cargo check`
+(forced a real recompile, not a cache hit), `cargo clippy --all-targets -- -D warnings`,
+`cargo fmt --check` all clean; `cargo test` 18/18 passed (session path resolution across
+VAANI_HOME/APPDATA/home-fallback, torn/invalid JSON handling, sidecar dev-command shape
+and restart-tracker cap behavior, tray menu-id routing, overlay bottom-center placement
+math, http_client URL/auth-header building). Frontend: `npm run typecheck`/`lint` 0
+errors, `npm test` 90/90 passed (up from 83 -- 7 new overlay/window-label tests, 2
+existing Settings/About tests updated for the now-wired seams), `npm run build` succeeds.
+`git status` confirms only the two named screen files (plus their own tests) were
+touched outside `src-tauri/`, and `desktop-app/src/api/**` was not touched at all.
+Could NOT be verified in this no-display sandbox (left for 6D's Windows CI / the owner):
+real tray/menu interaction, the overlay's actual click-through and multi-monitor
+placement, `CTRL_BREAK_EVENT` actually stopping a real uvicorn process, single-instance
+focus-on-relaunch, autostart actually registering a Windows Run-key entry, and the
+packaged-sidecar path end to end (no exe exists until Phase 7). `npx tauri dev` was
+briefly tried and panicked on `Failed to initialize GTK backend!` as expected (no
+display) -- confirms the Rust side built and started correctly up to window creation.
