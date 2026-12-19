@@ -38,6 +38,18 @@ GOLDEN_TABLE: list[tuple[str, str, dict, str]] = [
     ("en_decimal_preserved", "the total is 3.5 kg", {}, "The total is 3.5 kg."),
     ("en_thousands_comma_preserved", "it cost 1,000 dollars", {}, "It cost 1,000 dollars."),
     ("en_backtick_code_preserved", "run `git status` to check", {}, "Run `git status` to check."),
+    (
+        "en_self_correction_value_with_unit",
+        "it costs 3.5 lakh, no, 4 lakh",
+        {},
+        "It costs 4 lakh.",
+    ),
+    (
+        "en_self_correction_value_with_comma_and_unit",
+        "the price is 1,000, sorry, 1,500 rupees",
+        {},
+        "The price is 1,500 rupees.",
+    ),
     # must-stay-unchanged (English)
     ("en_keep_meaningful_like", "I like pizza a lot", {}, "I like pizza a lot."),
     ("en_keep_real_no", "no, I do not want that", {}, "No, I do not want that."),

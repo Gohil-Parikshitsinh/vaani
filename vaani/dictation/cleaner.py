@@ -180,12 +180,22 @@ _NUM_OR_TIME = _b(r"\d+" + _EN_TIME_SUFFIX)
 _EN_SPELLED_VALUE = _b(_EN_NUMBER_WORDS + r"(?:\s*o'clock)?")
 _HI_SPELLED_VALUE = _b(_HI_NUMBER_WORDS + r"\s*बजे")
 _GU_SPELLED_VALUE = _b(_GU_NUMBER_WORDS + r"\s*વાગ્યે")
+# A unit word that can trail a value (e.g. "3.5 lakh", "1,500 rupees"). Protected
+# numeric placeholders stand in for the digits themselves (see _protect/_restore),
+# so without this a number-with-unit like "3.5 lakh" is invisible to the
+# correction regex as a single value: only the placeholder matches, the unit word
+# after it does not, and "<value>, no, <value>" never lines up when both sides
+# carry the same trailing unit. Letting _VALUE optionally swallow one such word
+# does not touch the placeholder/number itself -- it only widens what counts as
+# "the value" around it, so the protected digits are still never altered.
+_VALUE_UNIT = r"(?:lakh|lakhs|crore|crores|thousand|hundred|rupees|rupaye|percent)"
 _VALUE = (
-    rf"(?:{_NUM_PLACEHOLDER}{_EN_TIME_SUFFIX}"
+    rf"(?:(?:{_NUM_PLACEHOLDER}{_EN_TIME_SUFFIX}"
     rf"|{_NUM_OR_TIME}"
     rf"|{_EN_SPELLED_VALUE}"
     rf"|{_HI_SPELLED_VALUE}"
     rf"|{_GU_SPELLED_VALUE})"
+    rf"(?:\s+{_VALUE_UNIT}\b)?)"
 )
 _MARKER = _b(
     r"no\s+no|no|sorry|i\s+mean|actually"
