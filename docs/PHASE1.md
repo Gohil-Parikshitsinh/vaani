@@ -2,7 +2,8 @@
 
 Everything here runs without a microphone, hotkey or other app, so all of it is built and tested online.
 Package: `vaani/dictation/`. No new pip dependencies: onnxruntime and the Silero VAD model already come with
-openWakeWord; fuzzy matching uses the standard library.
+openWakeWord; fuzzy matching uses the standard library. 1B now imports onnxruntime directly (lazily, inside
+`SileroVAD` only), so it was added explicitly to requirements.txt -- it was never a new install.
 
 ## Order
 
@@ -32,20 +33,30 @@ openWakeWord; fuzzy matching uses the standard library.
 - Deviation from this sketch: no standalone `Frame` type. A frame is just a 512-sample int16 `np.ndarray`;
   `frames_from_audio()` in `types.py` slices one out of raw audio. Functionally equivalent, fewer types.
 
-## 1B VAD segmenter (M)
+## 1B VAD segmenter (M) -- done
 `vad.py`, `segmenter.py`
 - `SileroVAD`: loads `silero_vad.onnx` through onnxruntime and keeps its recurrent state between frames;
-  returns a speech probability per 32 ms frame.
+  returns a speech probability per 32 ms frame. Supports both v4 (`input`/`sr`/`h`/`c`) and v5
+  (`input`/`state`/`sr`) Silero ONNX input signatures, detected from the model's own input list.
+  `EnergyVAD` is a model-free RMS/logistic fallback. `find_silero_model()` locates the ONNX file via
+  `VAANI_SILERO_PATH` or the installed openwakeword package.
 - `Segmenter`: a state machine, SILENCE -> SPEECH -> TRAILING -> SILENCE.
   - Starts speech when probability >= `on` (0.5) for a couple of frames (stops clicks from triggering).
   - Ends a segment after `min_silence_ms` (about 500 ms) below `off` (0.35).
   - Keeps a ring buffer so ~200 ms before speech start is included (word onsets are not clipped) and pads the end.
   - Force-splits speech longer than `max_segment_s` (about 12 s) at the quietest recent frame.
   - `flush()` closes the open segment when the hotkey is released.
-- Tests: feed made-up probability sequences (no model needed): one phrase, two phrases with a pause,
-  a click, a very long phrase, release mid-speech. One test runs the real ONNX model on generated tone/noise.
+- Tests: 14 VAD tests + 14 segmenter tests, probability-script based (no model needed) for the segmenter;
+  all 5 real-Silero tests ran (not skipped) since onnxruntime + a bundled model were available via
+  `pip install openwakeword`.
+- Deviations (agent's judgment calls): `flush()` packages whatever trailing audio exists literally, without
+  trimming to `post_pad_ms` (a hard stop is not the same as a VAD-detected close, where post-padding is
+  trimmed); `on_speaking` is a registration method `segmenter.on_speaking(callback)`, matching the spec's
+  phrasing ("optional on_speaking(callback)") rather than a constructor argument.
+- Note for 1E: `Segmenter.push()` can return more than one segment per call under repeated forced splits;
+  the streaming transcriber must handle a list, not assume at most one.
 
-## 1C Rule-based cleaner (M)
+## 1C Rule-based cleaner (M) -- done
 `cleaner.py`
 - Deterministic, instant, always available; it is also the fallback when the LLM fails.
 - Steps, per language (en / hi / gu, plus romanized Hindi):
@@ -56,20 +67,44 @@ openWakeWord; fuzzy matching uses the standard library.
   3. Spoken punctuation: "comma", "full stop", "new line", "question mark", "पूर्णविराम".
   4. Repeated words ("the the"), spacing, capitalization of sentence starts (Latin only), final punctuation
      (`.` for English, `।` for Hindi when the user chooses it).
-- Tests: a golden table of input -> expected output for each language, plus "must not change" cases.
+- Tests: 40-row golden table (15 EN, 10 HI-Devanagari, 5 romanized-HI, 10 GU) plus `detect_script`, verbatim
+  profile, and required-property tests (idempotence, digit/URL/e-mail preservation, empty input, speed bound).
+- Deviations/judgment calls: filler/punctuation/correction-marker phrase tables apply regardless of
+  `language` (the phrase sets don't overlap across languages) -- `language` only picks `।` vs `.` for final
+  punctuation; bare integers (no comma/decimal/unit) are not placeholder-protected, since step 3 needs to see
+  plain digits for value-correction matching (the "digits preserved" property still holds, nothing mutates
+  digit runs); value-correction number-words cover 1-12 (EN) / 1-10 (HI/GU) plus time forms, not general
+  dates (no worked example in the spec); repeated-word allowlist is limited to the spec's named examples
+  (had, that, is, very, bye, so, no); "so"/"I mean" at a sentence start is stripped unconditionally per the
+  spec's wording, so it can occasionally eat a meaningful "So be it." -- documented, not a bug.
+- Important finding for 1D/1F (and anyone else matching Indic text): Python's `\b` regex boundary does not
+  work with Devanagari/Gujarati combining vowel signs and anusvara (Unicode category Mn, not `\w`), so a
+  plain `\b` after words like "बजे" or "એટલે" silently fails to match. `cleaner.py` works around this with a
+  custom boundary helper (`_b()`) against the whole Devanagari+Gujarati block.
+- Known limitations carried into 1F's fallback path: sentence-start casing can mis-capitalize compound
+  tokens not covered by `_protect` (e.g. "Node.js" -> "Node.Js"); narrow date/number-word coverage above.
 
-## 1D Dictionary (M)
-`dictionary.py`
-- SQLite tables `dictionary` (term, language, phonetic key, source manual/learned, seen count, last used)
-  and `candidates` (words seen but not yet promoted).
-- Phonetic key: simplified sound-alike code for Latin text plus a consonant-skeleton key for Devanagari and
-  Gujarati, so "Parikshit" / "Parikshith" / "परीक्षित" can match.
-- `match(text)`: finds near-miss words (edit distance via difflib + phonetic key) and replaces them with
-  dictionary spellings, only above a confidence threshold.
-- `prompt_terms(n)`: the most relevant terms, used to bias Whisper's initial prompt.
-- `learn(final_text)`: counts capitalized / unknown words; promotes a candidate after it appears N times;
-  manual add/correct promotes immediately.
-- Tests: in-memory SQLite: add/remove, promotion, fuzzy match, no false replacement of normal words.
+## 1D Dictionary (M) -- done
+`phonetic.py`, `dictionary.py`
+- SQLite tables `terms` (term, language, phonetic key, source manual/learned, seen count, last used) and
+  `candidates` (words seen but not yet promoted), plus a `meta` table with `schema_version`.
+- `phonetic_key`: simplified sound-alike code for Latin text plus a consonant-skeleton key for Devanagari and
+  Gujarati (Gujarati mapped to Devanagari via the fixed +0x180 code-point offset), so "Parikshit" /
+  "Parikshith" / "परीक्षित" / "પરીક્ષિત" match. Reduced to a fixed point (loops until stable) rather than one
+  pass, since a single pass is not idempotent (vowel-dropping can create a new digraph adjacency).
+- `match(text)`: finds near-miss words/n-grams (up to 3 tokens, difflib similarity + phonetic key) and
+  replaces them with dictionary spellings above a confidence threshold; URLs/e-mails/numbers are never
+  touched; a small built-in common-words list is never replaced.
+- `prompt_terms(n)`: ranks by `seen_count * 0.5 ** (days_since_last_used / 30)`, manual-never-used terms get
+  a base score of 1; used for Whisper prompt biasing later.
+- `learn(final_text)`: finds capitalized mid-sentence Latin words and letter+digit tokens, promotes a
+  candidate to a term after `promote_after` sightings; Devanagari/Gujarati words are not auto-learned (no
+  casing signal) -- manual add only.
+- Tests: 21 phonetic tests (all spec example equalities/inequalities) + 42 dictionary tests (add/remove/
+  persistence/match/learn/prompt_terms decay/concurrent access from several threads).
+- Phonetic edge cases for the owner to judge against real names: "Shubham" vs "Subham" do NOT key the same
+  (kept "sh" as its own unit rather than merging with plain "s"); Devanagari nukta letters (ड़/ढ़) fall back to
+  their non-nukta base consonant (ड/ढ), untested against real names.
 
 ## 1E Streaming transcriber (M) , needs 1A, 1B
 `streaming.py`

@@ -1,8 +1,15 @@
 """Dictation core: shared contracts for 1B-1G (segmenter, cleaner, dictionary, streaming
-transcriber, LLM post-processor, pipeline). Logic only -- no audio, models or I/O here."""
+transcriber, LLM post-processor, pipeline). Logic only -- no audio, models or I/O here.
+
+vad.py's SileroVAD imports onnxruntime lazily inside its own methods, so importing this
+package stays free of onnxruntime (and faster_whisper/sounddevice/openwakeword) until a
+caller actually instantiates SileroVAD.
+"""
 from __future__ import annotations
 
+from vaani.dictation.cleaner import clean, detect_script
 from vaani.dictation.config import DictationConfig, ms_to_frames
+from vaani.dictation.dictionary import Dictionary
 from vaani.dictation.interfaces import (
     LLM,
     VAD,
@@ -11,6 +18,8 @@ from vaani.dictation.interfaces import (
     LLMTimeout,
     Transcriber,
 )
+from vaani.dictation.phonetic import phonetic_key
+from vaani.dictation.segmenter import Segmenter
 from vaani.dictation.timing import (
     CLEANUP_DONE,
     INJECT_DONE,
@@ -32,6 +41,7 @@ from vaani.dictation.types import (
     Transcript,
     frames_from_audio,
 )
+from vaani.dictation.vad import EnergyVAD, SileroVAD, find_silero_model
 
 __all__ = [
     "SAMPLE_RATE",
@@ -59,4 +69,12 @@ __all__ = [
     "STT_DONE",
     "CLEANUP_DONE",
     "INJECT_DONE",
+    "SileroVAD",
+    "EnergyVAD",
+    "find_silero_model",
+    "Segmenter",
+    "clean",
+    "detect_script",
+    "Dictionary",
+    "phonetic_key",
 ]

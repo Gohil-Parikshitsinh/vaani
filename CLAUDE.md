@@ -17,17 +17,20 @@ Target architecture and parameters: docs/README_v1_release_draft.md (design targ
 
 ## Layout
 vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py
-vaani/dictation/: types.py, interfaces.py, config.py, timing.py (contracts for the dictation core; no
-  audio/model code yet)
-tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, fakes.py (dictation test fakes)
-diagnose.py (mic + wake score check)   docs/ (target design)
+vaani/dictation/: types.py, interfaces.py, config.py, timing.py (1A contracts); vad.py (SileroVAD, EnergyVAD),
+  segmenter.py (Segmenter), cleaner.py (clean, detect_script), phonetic.py (phonetic_key, similarity),
+  dictionary.py (Dictionary, SQLite-backed)
+tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictation_vad.py,
+  test_dictation_segmenter.py, test_dictation_cleaner.py, test_dictation_phonetic.py,
+  test_dictation_dictionary.py, fakes.py (dictation test fakes)
+diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
-system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A done: dictation contracts, config,
-tracer and test fakes.
-Next: follow docs/PLAN.md (phases 1-7: dictation core, live dictation CLI, voice edit commands, benchmark,
-FastAPI/WebSocket backend, Tauri/React app, polish). Update this status after each phase.
+system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1D done: dictation contracts/config/
+tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching.
+Next: 1E (streaming transcriber) and 1F (LLM post-processor), then 1G (pipeline + file CLI); see docs/PLAN.md
+and docs/PHASE1.md. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.
