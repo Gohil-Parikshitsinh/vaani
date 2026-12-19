@@ -176,9 +176,11 @@ class ChordStateMachine:
         self.needs_menu_mask = self._chord.has_win_or_alt
 
     def _end(self) -> None:
+        # needs_menu_mask is deliberately NOT cleared here: the chord's Win/Alt keys are usually
+        # still physically held when RELEASE/CANCEL fires, and their key-up is exactly what would
+        # open the Start menu. It is cleared in on_key once the last Win/Alt chord key goes up.
         self._active = False
         self._press_start = None
-        self.needs_menu_mask = False
 
     def tick(self, t: float | None = None) -> list[HotkeyEvent]:
         """Call periodically (the Windows layer does this every ~100ms) so max_hold_s is
@@ -213,6 +215,15 @@ class ChordStateMachine:
             if vk not in self._held:
                 return events  # releasing a key we never saw go down (or a non-chord key)
             self._held.discard(vk)
+            if (
+                self.needs_menu_mask
+                and vk in self._chord.all_vks
+                and vk in _WIN_OR_ALT_VKS
+                and not (self._held & self._chord.all_vks & _WIN_OR_ALT_VKS)
+            ):
+                # Last Win/Alt chord key released: the Windows layer read the flag before this
+                # call and sends the mask for this key-up; nothing left to protect afterwards.
+                self.needs_menu_mask = False
 
         if self._active and is_down and vk == VK_ESCAPE:
             events.append(HotkeyEvent.CANCEL)
@@ -224,6 +235,9 @@ class ChordStateMachine:
         self._chord_was_satisfied = now_satisfied
 
         if became_satisfied:
+            # Any full chord press (PRESS, toggle-mode RELEASE, or a press that will end up as a
+            # tap/CANCEL) makes the following Win/Alt key-up dangerous.
+            self.needs_menu_mask = self._chord.has_win_or_alt
             if not self._active:
                 self._begin(t)
                 events.append(HotkeyEvent.PRESS)
@@ -422,12 +436,14 @@ class WindowsHotkeyListener:
                         vk_code = info.vkCode
                         now = time.monotonic()
                         assert self._machine is not None
+                        # Read the flag BEFORE on_key: processing this key-up may clear it.
+                        mask_pending = self._machine.needs_menu_mask
                         for event in self._machine.on_key(vk_code, is_down, injected, now):
                             self._queue.put(event)
                         if (
                             not injected
                             and is_up
-                            and self._machine.needs_menu_mask
+                            and mask_pending
                             and vk_code in self._chord.all_vks
                             and vk_code in _WIN_OR_ALT_VKS
                         ):
