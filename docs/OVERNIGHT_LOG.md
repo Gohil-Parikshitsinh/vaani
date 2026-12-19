@@ -1032,3 +1032,65 @@ and reliably fails against the old non-atomic `_write_session_file` (reintroduce
 temporarily to verify, then restored) in the same ~1 second. Full suite: 973 tests, 23s
 total, no change to pass/fail counts. Pushed as a follow-up commit; CI is expected to
 complete well within both jobs' timeouts this time.
+
+## P5 review-fix push #2: real Windows PermissionError, and a second, unrelated Linux hang
+That second push (`0c6b913`) still did not come back clean. Windows this time completed
+in 32s (no more timeout) but *failed* on the new session.json test itself:
+`PermissionError: [WinError 5] Access is denied` from `os.replace()` inside
+`_write_session_file`, followed by the reader thread also dying on a `PermissionError`
+from `path.read_text()`. This is a real, previously-unknown Windows behavior difference,
+not a test bug: unlike POSIX (where `rename()`/`replace()` over a file some other handle
+still has open just works -- the old inode keeps living until the last handle closes),
+Windows' `MoveFileExW` (what `os.replace()` calls) can fail with `ERROR_ACCESS_DENIED` if
+another handle has the destination open without `FILE_SHARE_DELETE` at that exact instant
+-- here, the test's own reader thread reading `session.json` at the same moment the writer
+thread tried to replace it. This is the same category of well-known Windows quirk
+`SO_REUSEADDR`/`SIGTERM` already were (see the P5D entry above) -- the standard fix is a
+short, bounded retry, the same thing libraries like `tempfile`/`pip` do for Windows
+renames. Fixed by adding `_replace_with_retry()` in `vaani/server/__main__.py` (retries
+`os.replace()` on `PermissionError` for up to 1 real second, 20ms between attempts) around
+the existing call; this is a real production-code fix, not just a test workaround, since a
+real desktop-app client polling `session.json` on Windows during a server restart could hit
+the exact same race. Added two focused tests (`test_replace_retries_past_a_transient_
+permission_error`, `test_replace_gives_up_after_the_retry_budget_and_raises`) that mock
+`os.replace` to fail a controlled number of times, rather than relying on the original
+concurrent test to exercise this path (that test can't reliably trigger the race on
+Linux, where this Windows-only failure mode doesn't exist at all). Also hardened the
+concurrent test itself: the writer thread now sets its `stop` signal from a `finally`
+block (so a crash -- like this very `PermissionError`, before the fix -- can no longer
+leave the reader thread spinning forever with nothing to stop it), the reader has its own
+independent deadline so it is never solely dependent on the writer's signal, and both
+threads are `daemon=True` as a second line of defense so a bug here can only ever fail
+this one test, never hang or block exit of the whole suite.
+
+Separately, and on Linux only, this same push's job hit its 10-minute timeout again,
+stuck (per `gh api .../jobs/<id>/logs`) at the exact same point as the *first* push's
+hang: right after `test_server_api.EventsWebSocketTests.test_client_ping_does_not_break_
+the_connection`. Since that is well before `tests/test_server_cli.py` (alphabetically
+next) even starts, the session.json test was never the cause of this one -- a genuinely
+separate issue. Running the full suite locally many times (even under `taskset -c 0` to
+pin it to one CPU core, simulating a heavily loaded/contended shared runner) reproduced it
+directly, consistently stuck inside `test_server_api.EventsWebSocketTests.
+test_first_message_auth_fallback_accepts_plain_token`/`..._json_token`: Starlette's
+`WebSocketTestSession.receive()` blocks on an `anyio` portal call into a background
+event-loop thread with no timeout of its own, and under severe CPU starvation that
+background thread can simply take arbitrarily long to get scheduled. This is pre-existing
+(Phase 5C) and unrelated to any of this round's actual fixes -- confirmed by inspection
+that the `secrets.compare_digest` change behaves identically to the old `!=` comparison
+for every code path these specific tests exercise -- but worth hardening regardless, since
+it is a real, now twice-reproduced way for this suite to burn an entire CI job's timeout
+budget on a loaded runner. Added a `_recv_json()` test helper in `tests/test_server_api.py`
+that runs `ws.receive_json()` on a `daemon=True` thread and bounds the wait with a
+`queue.Queue.get(timeout=10.0)` instead of calling it directly, converting a hang into a
+fast, clear `AssertionError` -- and, crucially, NOT using `concurrent.futures.
+ThreadPoolExecutor` for this (tried first): its context manager's `__exit__` (and the
+interpreter-exit `atexit` hook if that is skipped) both call `shutdown(wait=True)`, which
+rejoins the very same stuck worker thread the timeout was supposed to let us walk away
+from, reintroducing the identical hang one level up -- caught by re-running the same
+`taskset -c 0` reproduction against the first version of this helper before settling on
+the plain-daemon-thread version. All six `EventsWebSocketTests` now go through this
+helper. Reconfirmed: normal (unthrottled) runs are unaffected (975 tests, ~22s, repeated
+several times), and the `taskset -c 0` reproduction now finishes in ~43s with two clear,
+named `AssertionError` failures instead of hanging for the job's full timeout.
+Full suite after all of the above: 975 tests pass under normal conditions, 10 skipped.
+Pushed as a third follow-up commit.

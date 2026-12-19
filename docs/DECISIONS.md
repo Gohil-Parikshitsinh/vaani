@@ -983,3 +983,32 @@ acquisition widened in `start()`, one new conditional branch in `stop()`, an exi
 atomic-write helper's pattern reused verbatim rather than invented anew, and a drop-in
 constant-time comparison function from the standard library) with no change to any public
 behavior or API shape already documented in `docs/API.md`.
+
+## 2026-12-19 -- session.json os.replace() retries on Windows; a pre-existing WS test hang hardened
+Two more real issues surfaced while getting the above fixes' CI run clean, both detailed in
+docs/OVERNIGHT_LOG.md's "P5 review-fix push #2" entry:
+1. Windows CI found a real, previously-unknown platform difference: `os.replace()` (used
+   by the new atomic `_write_session_file`) can fail with `PermissionError`/
+   `ERROR_ACCESS_DENIED` on Windows if another handle has the destination file open at that
+   exact instant, unlike POSIX. Decision: add a short, bounded retry (`_replace_with_retry`,
+   1s budget, 20ms between attempts) around the `os.replace()` call in production code, not
+   just in the test -- a real client (the desktop app) polling `session.json` during a
+   restart could hit this too. Alternative considered: catch and ignore the error, treating
+   it as "someone else will retry" -- rejected, since the whole point of this atomic-write
+   fix was reliability, and silently failing to write a fresh `session.json` would be worse
+   than the original bug.
+2. A pre-existing (Phase 5C), unrelated WebSocket test (`EventsWebSocketTests`) was found,
+   via deliberate reproduction under `taskset -c 0` (pinning the whole suite to one CPU
+   core), to hang indefinitely under severe CPU contention, because Starlette's
+   `WebSocketTestSession.receive()` has no timeout of its own. Decision: hardened it with a
+   `_recv_json()` helper (bounded `queue.Queue.get(timeout=...)` around a `daemon=True`
+   thread) rather than leaving it as a known-but-undocumented risk, since it had just cost
+   two CI runs' full timeout budget on this very branch. Alternative considered and
+   rejected after it reproduced the *same* hang: wrapping the call in a
+   `concurrent.futures.ThreadPoolExecutor` -- its `shutdown(wait=True)` (run by its context
+   manager's `__exit__`, and again by the global `atexit` hook) rejoins the exact stuck
+   worker thread the timeout was meant to let the test walk away from.
+Why safest/simplest to change later: both are narrow, additive, well-understood-mechanism
+fixes (one retry loop around one call; one test helper swapped in for a direct method
+call) that change no behavior under normal, uncontended conditions -- confirmed by
+re-running the full suite normally several times with no change in pass count or timing.

@@ -522,11 +522,50 @@ class TranscribeFileTests(_ApiTestCase):
 # ---------------------------------------------------------------------------------------
 
 
+def _recv_json(ws: Any, timeout_s: float = 10.0) -> Any:
+    """`ws.receive_json()` with a bounded wall-clock timeout.
+
+    Starlette's `WebSocketTestSession.receive()` blocks forever on an `anyio` portal call
+    into the background event-loop thread with no timeout parameter of its own -- under
+    severe CPU contention (reproduced locally by pinning the whole test run to one CPU
+    core with `taskset -c 0`), that background thread can simply take a very long time to
+    get scheduled, and a test calling the raw method directly then hangs for as long as the
+    contention lasts, which on a loaded/shared CI runner can exceed the whole job's
+    `timeout-minutes` safety net rather than failing this one test.
+
+    Runs the call on a plain `daemon=True` thread (not a `concurrent.futures.
+    ThreadPoolExecutor`: its context manager's `__exit__`/the interpreter-exit `atexit`
+    hook both call `shutdown(wait=True)`, which blocks on the very same stuck worker thread
+    we are trying to time out past -- found the hard way, by this exact hang surviving the
+    first version of this helper) and polls a `queue.Queue` with the timeout instead, so a
+    stuck call is simply abandoned (the daemon thread never blocks process exit) rather
+    than re-hanging this helper itself. Confirmed equally well-behaved under normal
+    (uncontended) conditions, where this call is indistinguishable from the raw one."""
+    import queue
+
+    result_queue: queue.Queue = queue.Queue(maxsize=1)
+
+    def _run() -> None:
+        try:
+            result_queue.put(("ok", ws.receive_json()))
+        except BaseException as exc:  # noqa: BLE001 - relayed to the caller's thread
+            result_queue.put(("error", exc))
+
+    threading.Thread(target=_run, daemon=True).start()
+    try:
+        kind, value = result_queue.get(timeout=timeout_s)
+    except queue.Empty:
+        raise AssertionError(f"ws.receive_json() did not return within {timeout_s}s") from None
+    if kind == "error":
+        raise value
+    return value
+
+
 class EventsWebSocketTests(_ApiTestCase):
     def test_query_token_auth_and_event_delivery(self) -> None:
         with self.client.websocket_connect(f"/events?token={TOKEN}") as ws:
             self.engine.publish({"type": "state", "state": "idle"})
-            message = ws.receive_json()
+            message = _recv_json(ws)
         self.assertEqual(message, {"type": "state", "state": "idle"})
 
     def test_wrong_query_token_is_rejected_before_accept(self) -> None:
@@ -538,27 +577,27 @@ class EventsWebSocketTests(_ApiTestCase):
         with self.client.websocket_connect("/events") as ws:
             ws.send_text("not-the-token")
             with self.assertRaises(WebSocketDisconnect):
-                ws.receive_json()
+                _recv_json(ws)
 
     def test_first_message_auth_fallback_accepts_plain_token(self) -> None:
         with self.client.websocket_connect("/events") as ws:
             ws.send_text(TOKEN)
             self.engine.publish({"type": "mic_level", "level": 123.0})
-            message = ws.receive_json()
+            message = _recv_json(ws)
         self.assertEqual(message, {"type": "mic_level", "level": 123.0})
 
     def test_first_message_auth_fallback_accepts_json_token(self) -> None:
         with self.client.websocket_connect("/events") as ws:
             ws.send_text(json.dumps({"token": TOKEN}))
             self.engine.publish({"type": "partial", "segment_id": 1, "text": "hi"})
-            message = ws.receive_json()
+            message = _recv_json(ws)
         self.assertEqual(message, {"type": "partial", "segment_id": 1, "text": "hi"})
 
     def test_client_ping_does_not_break_the_connection(self) -> None:
         with self.client.websocket_connect(f"/events?token={TOKEN}") as ws:
             ws.send_text("ping")  # an unexpected, non-auth client frame once connected
             self.engine.publish({"type": "state", "state": "dictating"})
-            message = ws.receive_json()
+            message = _recv_json(ws)
         self.assertEqual(message, {"type": "state", "state": "dictating"})
 
 

@@ -39,11 +39,42 @@ import socket
 import stat
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 DEFAULT_PORT = 8765
 SESSION_FILENAME = "session.json"
 HOST = "127.0.0.1"
+
+# How long to keep retrying os.replace() against a destination some other process/thread
+# has open for reading, on Windows only -- see _replace_with_retry()'s own docstring.
+_REPLACE_RETRY_BUDGET_S = 1.0
+_REPLACE_RETRY_SLEEP_S = 0.02
+
+
+def _replace_with_retry(src: str, dst: Path) -> None:
+    """`os.replace(src, dst)`, retrying on `PermissionError` for up to
+    `_REPLACE_RETRY_BUDGET_S` -- found necessary by independent review plus a real Windows
+    CI failure: unlike POSIX, where `rename()`/`replace()` over an open file always
+    succeeds (the old inode just keeps living until its last handle closes), Windows'
+    `MoveFileExW` (what `os.replace()` calls) can fail with `ERROR_ACCESS_DENIED` if some
+    other handle has the destination file open without `FILE_SHARE_DELETE` at that exact
+    moment -- e.g. a client (the desktop app) polling `session.json` for the server to come
+    up, reading it at the same instant a restart tries to replace it. This is a
+    well-documented, transient condition (the same reason libraries like `tempfile` and
+    `pip` retry Windows renames), not a sign anything is actually wrong, so a short bounded
+    retry loop is the standard fix rather than a design change to the atomic-write pattern
+    itself.
+    """
+    deadline = time.monotonic() + _REPLACE_RETRY_BUDGET_S
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(_REPLACE_RETRY_SLEEP_S)
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -137,7 +168,7 @@ def _write_session_file(path: Path, *, token: str, host: str, port: int) -> None
             fh.write("\n")
         with contextlib.suppress(OSError):
             os.chmod(tmp_name, stat.S_IRUSR | stat.S_IWUSR)
-        os.replace(tmp_name, path)
+        _replace_with_retry(tmp_name, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp_name)

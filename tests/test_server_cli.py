@@ -107,6 +107,13 @@ class WriteSessionFileTests(unittest.TestCase):
         import threading
 
         budget_s = 1.0
+        # The reader has its own hard deadline, independent of `stop` -- so even if the
+        # writer thread dies early (e.g. an unretried transient error), the reader still
+        # exits on its own schedule instead of spinning forever. Both threads are daemons
+        # as a second line of defense: a bug here should fail this one test, never hang the
+        # whole suite (found the hard way -- see docs/OVERNIGHT_LOG.md's "P5 review-fix
+        # push" entries for the CI timeouts this test caused before both fixes landed).
+        reader_deadline_s = budget_s + 5.0
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "session.json"
@@ -116,20 +123,27 @@ class WriteSessionFileTests(unittest.TestCase):
             errors: list[str] = []
 
             def writer() -> None:
-                deadline = time.monotonic() + budget_s
-                i = 0
-                while time.monotonic() < deadline:
-                    server_main._write_session_file(
-                        path, token=f"token-{i}", host="127.0.0.1", port=1000 + i
-                    )
-                    i += 1
-                stop.set()
+                try:
+                    deadline = time.monotonic() + budget_s
+                    i = 0
+                    while time.monotonic() < deadline:
+                        server_main._write_session_file(
+                            path, token=f"token-{i}", host="127.0.0.1", port=1000 + i
+                        )
+                        i += 1
+                finally:
+                    stop.set()
 
             def reader() -> None:
-                while not stop.is_set():
+                deadline = time.monotonic() + reader_deadline_s
+                while not stop.is_set() and time.monotonic() < deadline:
                     try:
                         raw = path.read_text(encoding="utf-8")
-                    except FileNotFoundError:
+                    except (FileNotFoundError, PermissionError):
+                        # A transient miss (file not there yet) or a Windows sharing
+                        # violation (read raced an in-flight os.replace()) -- neither is
+                        # the bug this test looks for, which is a read that *succeeds* but
+                        # returns empty/torn/invalid content.
                         continue
                     if raw == "":
                         errors.append("read an empty file")
@@ -142,18 +156,54 @@ class WriteSessionFileTests(unittest.TestCase):
                     if set(payload) != {"token", "host", "port"}:
                         errors.append(f"read incomplete payload: {payload!r}")
 
-            writer_thread = threading.Thread(target=writer)
-            reader_thread = threading.Thread(target=reader)
+            writer_thread = threading.Thread(target=writer, daemon=True)
+            reader_thread = threading.Thread(target=reader, daemon=True)
             reader_thread.start()
             writer_thread.start()
 
-            join_timeout = budget_s + 10.0
-            writer_thread.join(timeout=join_timeout)
+            writer_thread.join(timeout=budget_s + 10.0)
             self.assertFalse(writer_thread.is_alive(), "writer thread did not finish in time")
-            reader_thread.join(timeout=5.0)
+            reader_thread.join(timeout=reader_deadline_s + 5.0)
             self.assertFalse(reader_thread.is_alive(), "reader thread did not finish in time")
 
             self.assertEqual(errors, [])
+
+    def test_replace_retries_past_a_transient_permission_error(self) -> None:
+        """Windows' `MoveFileExW` (what `os.replace()` calls) can fail with
+        `ERROR_ACCESS_DENIED` while some other handle has the destination open without
+        `FILE_SHARE_DELETE` -- a transient condition (a reader polling the file at the
+        exact wrong instant), not a real failure. `_write_session_file` must retry past a
+        few of these rather than propagate the first one, so a legitimate restart on
+        Windows cannot fail just because a client happened to be reading `session.json` at
+        that moment.
+        """
+        real_replace = server_main.os.replace
+        calls = {"n": 0}
+
+        def flaky_replace(src, dst):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError("simulated transient sharing violation")
+            return real_replace(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.json"
+            with mock.patch.object(server_main.os, "replace", side_effect=flaky_replace):
+                server_main._write_session_file(path, token="t", host="127.0.0.1", port=1)
+            self.assertEqual(calls["n"], 3)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(payload, {"token": "t", "host": "127.0.0.1", "port": 1})
+
+    def test_replace_gives_up_after_the_retry_budget_and_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.json"
+            with mock.patch.object(
+                server_main.os, "replace", side_effect=PermissionError("stuck")
+            ), mock.patch.object(server_main, "_REPLACE_RETRY_BUDGET_S", 0.05):
+                with self.assertRaises(PermissionError):
+                    server_main._write_session_file(path, token="t", host="127.0.0.1", port=1)
+            # the failed attempt's temp file must not be left behind
+            self.assertEqual(list(Path(tmp).glob(".session-*.tmp")), [])
 
 
 class ArgParserTests(unittest.TestCase):
