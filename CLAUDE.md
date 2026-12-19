@@ -19,18 +19,24 @@ Target architecture and parameters: docs/README_v1_release_draft.md (design targ
 vaani/: wake.py, main.py (loop), stt.py, intent.py, calc.py, actions.py, apps.py, chat.py, speak.py, config.py
 vaani/dictation/: types.py, interfaces.py, config.py, timing.py (1A contracts); vad.py (SileroVAD, EnergyVAD),
   segmenter.py (Segmenter), cleaner.py (clean, detect_script), phonetic.py (phonetic_key, similarity),
-  dictionary.py (Dictionary, SQLite-backed)
+  dictionary.py (Dictionary, SQLite-backed); whisper_backend.py (WhisperTranscriber), streaming.py
+  (StreamingTranscriber, UtteranceTranscript), ollama_client.py (OllamaLLM), profiles.py (PROFILES,
+  profile_for_app), postprocess.py (PostProcessor, CleanupOutcome)
 tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictation_vad.py,
   test_dictation_segmenter.py, test_dictation_cleaner.py, test_dictation_phonetic.py,
-  test_dictation_dictionary.py, fakes.py (dictation test fakes)
+  test_dictation_dictionary.py, test_dictation_whisper_backend.py, test_dictation_streaming.py,
+  test_dictation_ollama.py, test_dictation_profiles.py, test_dictation_postprocess.py,
+  fakes.py (dictation test fakes), live_transcribe.py, live_postprocess.py (owner-run live checks)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
 
 ## Status
 Done: wake word, capture, offline Whisper (CPU int8), app/site allowlist, maths, search, chained commands,
-system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1D done: dictation contracts/config/
-tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching.
-Next: 1E (streaming transcriber) and 1F (LLM post-processor), then 1G (pipeline + file CLI); see docs/PLAN.md
-and docs/PHASE1.md. Update this status after each phase.
+system commands, spoken Q&A via Ollama, Hindi/Gujarati commands. Phase 1A-1F done: dictation contracts/config/
+tracer/fakes, VAD + segmenter, rule-based cleaner, custom SQLite dictionary with phonetic matching, streaming
+Whisper transcriber, Ollama LLM post-processor with guardrails/fallback.
+Next: 1G (pipeline + file CLI) joins everything; see docs/PLAN.md and docs/PHASE1.md. Owner: run
+`tests/live_postprocess.py` with Ollama running and report median llm_ms + fallback count (tunes the 1.5s
+timeout default); optionally `tests/live_transcribe.py` on a WAV file. Update this status after each phase.
 
 ## Rules
 - Spoken text is never passed to a shell or eval(). Only open things listed in apps.py.

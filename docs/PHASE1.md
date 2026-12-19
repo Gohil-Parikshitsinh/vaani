@@ -106,30 +106,65 @@ openWakeWord; fuzzy matching uses the standard library. 1B now imports onnxrunti
   (kept "sh" as its own unit rather than merging with plain "s"); Devanagari nukta letters (ड़/ढ़) fall back to
   their non-nukta base consonant (ड/ढ), untested against real names.
 
-## 1E Streaming transcriber (M) , needs 1A, 1B
-`streaming.py`
-- Receives segments as the segmenter closes them and transcribes each one immediately, while the user keeps
-  talking, so only the last segment is waiting when the hotkey is released.
-- Prompt = dictionary terms + the last ~200 characters already transcribed (keeps style and names consistent).
-- Language lock: detect on the first segment of an utterance (or use the configured language), reuse it after.
-- Hallucination filter: drop segments that are too short, or whose text is a known phantom ("thank you for
-  watching", "subscribe") with low confidence; drop exact repeats of the previous segment.
-- Decoding: temperature 0, no fallback loop, beam size from settings.
-- Tests: fake transcriber returning scripted text: ordering, prompt carry-over, language lock, phantom filtering.
+## 1E Streaming transcriber (M) , needs 1A, 1B -- done
+`whisper_backend.py`, `streaming.py`
+- `WhisperTranscriber`: lazy `faster_whisper` import inside `__init__`; `models_available()` static check
+  without importing it; `transcribe()` runs with `temperature=0, condition_on_previous_text=False,
+  vad_filter=False, without_timestamps=True` (the segmenter already did VAD); duration-weighted avg_logprob,
+  max no_speech_prob; `warmup()` transcribes 1s of silence once.
+- `StreamingTranscriber`: one background worker thread + FIFO queue so results stay in order without blocking
+  audio capture. `start()`/`submit()`/`finish()`/`close()`; `UtteranceTranscript` (text, language, accepted
+  transcripts, dropped segments + reasons, stt_wait_ms, total_stt_ms).
+- Prompt = dictionary glossary terms (first segment only) + the last `context_chars` characters already
+  transcribed, trimmed to `max_prompt_chars`. Language lock: argument > config > first-segment detection
+  (with "ur" -> "hi" normalization and script-based fallback for languages outside en/hi/gu).
+- Hallucination filter, in order: too_short, no_speech, empty, phantom (with a duration/confidence floor so a
+  long, confident "thank you" is kept), repeat, loop (collapse a 5+ repeated token, drop only if nothing else
+  remains).
+- Tests: 39 new (fake-module whisper_backend tests + real threaded streaming tests); 1 real-model test
+  skipped by default (`VAANI_TEST_WHISPER=1` to run it against an already-downloaded model).
+- Deviations: "loop" drops a segment only when the collapsed result is a single token with nothing else
+  surviving; `models_available()` also accepts a hand-built test double already in `sys.modules` (handles
+  `find_spec` raising `ValueError` for modules without a `__spec__`).
+- Note for 1G: `StreamingTranscriber` is meant to be a long-lived instance reused across utterances via
+  `start()`/`finish()`, not reconstructed per utterance; drop-reason strings starting with `"error:"` are not
+  a stable enum, match on that prefix if branching on error vs. hallucination drops.
+- Owner live check: `python tests/live_transcribe.py path\to\file.wav [--lang hi] [--model small]` -- prints
+  per-segment results, final text, detected language, model load/transcription time and real-time factor;
+  `--help` works without importing faster_whisper/onnxruntime.
 
-## 1F LLM post-processor (M) , needs 1A, 1C, 1D
-`postprocess.py`, `profiles.py`
-- Calls Ollama with a JSON schema `{"text": string}`, temperature 0, a short system prompt per tone profile
-  (formal / casual / verbatim / neutral) and the dictionary terms to preserve.
-- Guardrails, in order; any failure means "use the rule-based cleaner output instead":
-  1. Timeout budget (e.g. 1500 ms).
-  2. Invalid JSON or empty text.
-  3. Length ratio outside 0.5x-1.5x of the rule-cleaned input.
-  4. A number, URL, e-mail or dictionary term from the input is missing in the output.
-  5. Script change (Gujarati input coming back in Latin, unless translation was requested).
-- `verbatim` profile (code editors, terminals) skips the LLM entirely.
-- Result records which path was used, so the benchmark can measure how often the fallback fires.
-- Tests: fake Ollama server returning good output, slow output, wrong numbers, wrong length, broken JSON.
+## 1F LLM post-processor (M) , needs 1A, 1C, 1D -- done
+`ollama_client.py`, `profiles.py`, `postprocess.py`
+- `OllamaLLM`: stdlib-only (urllib/json), POSTs `/api/chat` with `stream=false`, the JSON schema, `temperature
+  0`; `LLMTimeout` on socket timeout, `LLMError` on connection failure / 404 (model not installed) / bad
+  response; `warmup()` and `available()`.
+- `profiles.py`: `PROFILES` (neutral/formal/casual/verbatim) and `profile_for_app()` mapping executable names
+  (Outlook -> formal, WhatsApp/Slack/Discord -> casual, editors/terminals -> verbatim, else neutral), with
+  overrides.
+- `PostProcessor.process()`: rules_text = `clean()` first; `verbatim` or LLM disabled -> skip straight to
+  VERBATIM/RULES; otherwise calls Ollama with a system prompt + 5 few-shot pairs + the raw text, then runs
+  guardrails in order (timeout, llm_error, bad_json, empty, chatter, length_ratio, lost_entity, script_change)
+  -- first failure falls back to the rule-cleaned text with a `fallback_reason`; entities are compared
+  against rules_text, so a correction the rules already resolved doesn't count as lost. Dictionary `.match()`
+  applied to the final text on every path except NONE (never `.learn()`/`.record_use()` -- that's 1G's call).
+- Bug fix in `cleaner.py` (owned by 1F, narrowly scoped): value-correction now recognizes a number with a
+  trailing unit word (lakh/lakhs/crore/crores/thousand/hundred/rupees/rupaye/percent) on both sides of a
+  correction marker, so "it costs 3.5 lakh, no, 4 lakh" -> "it costs 4 lakh" (previously the unit broke the
+  match since only the bare placeholder was recognized as a number). Golden cases added; existing ~48 cases
+  and the idempotence/entity-preservation properties still pass.
+- Tests: 62 new (ollama client against a fake HTTP server, profile mapping, postprocess guardrails with
+  FakeLLM) plus 2 new cleaner golden cases.
+- Deviations: chatter detection uses a fixed assistant-phrase prefix list plus one prompt-leak marker phrase
+  (exact wording wasn't specified); `llm_ms` is `None` on timeout/llm_error (no completion time exists); the
+  cleaner's unit-word allowlist is English-only -- Hindi/Gujarati equivalents (e.g. "३.५ लाख, नहीं, ४ लाख")
+  weren't in the spec's golden cases and weren't added.
+- Note for 1G: `profile_for_app`'s overrides mapping (exe -> profile name) isn't wired to a settings source
+  yet -- 1G/a later phase should decide where overrides come from.
+- Owner live check (the one owner-live-test item for Phase 1): `python tests/live_postprocess.py --model
+  llama3.2:3b --timeout 1.5 --profile neutral` with Ollama running. Success: a warmup time, 12 samples each
+  printing raw/rules_text/final text/path/fallback reason/llm_ms (mostly `path: llm`, occasional rule
+  fallback is fine), ending with "median llm_ms: N" and "fallbacks: k / 12" -- not a traceback. This number is
+  what tunes the 1.5s default timeout (not changed by 1F itself).
 
 ## 1G Pipeline and file CLI (S-M) , needs everything
 `pipeline.py`, `__main__` entry

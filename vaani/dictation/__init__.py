@@ -1,9 +1,10 @@
 """Dictation core: shared contracts for 1B-1G (segmenter, cleaner, dictionary, streaming
 transcriber, LLM post-processor, pipeline). Logic only -- no audio, models or I/O here.
 
-vad.py's SileroVAD imports onnxruntime lazily inside its own methods, so importing this
-package stays free of onnxruntime (and faster_whisper/sounddevice/openwakeword) until a
-caller actually instantiates SileroVAD.
+vad.py's SileroVAD and whisper_backend.py's WhisperTranscriber import onnxruntime and
+faster_whisper lazily inside their own methods, so importing this package stays free of
+onnxruntime/faster_whisper/sounddevice/openwakeword and makes no network calls until a
+caller actually instantiates one of them.
 """
 from __future__ import annotations
 
@@ -18,8 +19,12 @@ from vaani.dictation.interfaces import (
     LLMTimeout,
     Transcriber,
 )
+from vaani.dictation.ollama_client import OllamaLLM
 from vaani.dictation.phonetic import phonetic_key
+from vaani.dictation.postprocess import CleanupOutcome, PostProcessor
+from vaani.dictation.profiles import PROFILES, Profile, profile_for_app
 from vaani.dictation.segmenter import Segmenter
+from vaani.dictation.streaming import StreamingTranscriber, UtteranceTranscript
 from vaani.dictation.timing import (
     CLEANUP_DONE,
     INJECT_DONE,
@@ -42,6 +47,7 @@ from vaani.dictation.types import (
     frames_from_audio,
 )
 from vaani.dictation.vad import EnergyVAD, SileroVAD, find_silero_model
+from vaani.dictation.whisper_backend import WhisperTranscriber
 
 __all__ = [
     "SAMPLE_RATE",
@@ -77,4 +83,13 @@ __all__ = [
     "detect_script",
     "Dictionary",
     "phonetic_key",
+    "StreamingTranscriber",
+    "UtteranceTranscript",
+    "WhisperTranscriber",
+    "PostProcessor",
+    "CleanupOutcome",
+    "OllamaLLM",
+    "PROFILES",
+    "Profile",
+    "profile_for_app",
 ]
