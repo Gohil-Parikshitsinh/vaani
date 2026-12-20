@@ -36,7 +36,8 @@ tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictatio
 vaani/desktop/: interfaces.py (HotkeyListener, TextInjector, ForegroundAppProvider, AudioSource Protocols;
   HotkeyEvent, InjectMethod, AppInfo, InjectResult; DesktopError/HotkeyError/InjectError/AudioError),
   settings.py (DesktopSettings), win32.py (shared INPUT/KEYBDINPUT ctypes structs, used by hotkey.py and
-  inject.py), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener, MultiChordHotkeyRouter --
+  inject.py), single_instance.py (InstanceLock -- Win32 named mutex, one dictation engine per
+  session, AnotherInstanceError), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener, MultiChordHotkeyRouter --
   "dictate" + "command" chords), inject.py (utf16_units, plan_injection, build_key_events, chunk,
   WindowsInjector), window.py (exe_from_path, resolve_uwp, app_profile, WindowsForegroundApp), audio.py
   (FrameAssembler, StreamResampler, PrerollGate, resolve_device, MicrophoneSource), selection.py
@@ -48,7 +49,8 @@ vaani/commands/: __init__.py, interpret.py (Command, CommandKind, interpret -- r
   instruction classifier, Phase 3B), transform.py (CommandTransformer, TransformResult -- LLM-only, no
   rule-based fallback, Phase 3B). Pure: no Windows/hotkey/audio/onnxruntime/faster_whisper imports.
 tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inject.py, test_desktop_window.py,
-  test_desktop_audio.py, test_desktop_app.py, test_desktop_selection.py, test_commands_interpret.py,
+  test_desktop_audio.py, test_desktop_app.py, test_desktop_selection.py, test_desktop_single_instance.py,
+  test_commands_interpret.py,
   test_commands_transform.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py, live_audio.py,
   live_selection.py, live_commands.py (owner-run live checks for the desktop layer and voice commands)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
