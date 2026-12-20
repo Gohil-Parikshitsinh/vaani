@@ -313,6 +313,8 @@ def create_app(
                 llm_enabled=settings["llm_enabled"],
                 llm_model=settings["llm_model"],
                 llm_timeout_s=settings["llm_timeout_s"],
+                llm_fewshot=settings.get("llm_fewshot", DictationConfig.llm_fewshot),
+                llm_min_words=settings.get("llm_min_words", DictationConfig.llm_min_words),
                 dictionary_path=str(dictionary_path()),
             )
             try:

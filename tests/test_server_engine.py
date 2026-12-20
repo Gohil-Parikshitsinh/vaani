@@ -870,6 +870,35 @@ class RealFactoryLlmProbeStatusTests(unittest.TestCase):
         info = self._run_real_factory(session_llm_active=True, ollama_available=False)
         self.assertFalse(info["llm_available"])
 
+    def test_llm_tuning_settings_reach_dictation_config(self) -> None:
+        captured = {}
+
+        class _FakeSession:
+            llm_active = False
+
+        def fake_build_session(config, **kwargs):
+            captured["config"] = config
+            return _FakeSession()
+
+        class _FakeOllama:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def available(self, timeout_s: float = 1.0) -> bool:
+                return False
+
+        with patch("vaani.desktop.window.WindowsForegroundApp", return_value=object()), \
+             patch("vaani.dictation.ollama_client.OllamaLLM", _FakeOllama), \
+             patch("vaani.dictation.pipeline.build_session", fake_build_session):
+            real_factory(
+                self._settings(llm_fewshot=0, llm_min_words=15),
+                on_event=lambda event: None,
+                log=lambda *a, **k: None,
+                is_paused=lambda: False,
+            )
+        self.assertEqual(captured["config"].llm_fewshot, 0)
+        self.assertEqual(captured["config"].llm_min_words, 15)
+
 
 class RealFactoryLogTextTests(unittest.TestCase):
     """7B: `real_factory()`'s internal `_log_text` closure (wired into the `DictationApp`

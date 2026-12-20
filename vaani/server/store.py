@@ -52,7 +52,9 @@ _DESKTOP_FIELDS: tuple[str, ...] = ("hotkey", "hotkey_mode", "command_hotkey", "
 
 # The user-editable fields of vaani.dictation.config.DictationConfig: "language, ... LLM
 # on/off, model, timeout" per the same bullet.
-_DICTATION_FIELDS: tuple[str, ...] = ("language", "llm_enabled", "llm_model", "llm_timeout_s")
+_DICTATION_FIELDS: tuple[str, ...] = (
+    "language", "llm_enabled", "llm_model", "llm_timeout_s", "llm_fewshot", "llm_min_words",
+)
 
 # Fields the 5A bullet names that have no home in either dataclass today (see the "P5A:
 # fields with no dataclass home" entry in docs/DECISIONS.md):

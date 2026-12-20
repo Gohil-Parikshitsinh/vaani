@@ -194,6 +194,8 @@ Authorization: Bearer <token>
   "llm_enabled": true,
   "llm_model": "llama3.2:3b",
   "llm_timeout_s": 1.5,
+  "llm_fewshot": 2,
+  "llm_min_words": 8,
   "whisper_model": "small",
   "commands_enabled": true,
   "tone_profile_overrides": {},

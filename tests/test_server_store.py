@@ -211,6 +211,8 @@ class SettingsStorePatchTests(_TempHomeTestCase):
             ("llm_enabled", False),
             ("llm_model", "mistral"),
             ("llm_timeout_s", 3.0),
+            ("llm_fewshot", 0),
+            ("llm_min_words", 4),
             ("language", "hi"),
             ("commands_enabled", False),
             ("history_enabled", False),
@@ -555,3 +557,39 @@ class FirstRunFreshFolderTests(unittest.TestCase):
                     os.environ.pop("VAANI_HOME", None)
                 else:
                     os.environ["VAANI_HOME"] = old
+
+
+class LlmTuningFieldsTests(unittest.TestCase):
+    """llm_fewshot / llm_min_words used to be settable only through VAANI_DICT_* env vars;
+    they are now regular settings (settings.json, PATCH /settings, the desktop app)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = os.environ.get("VAANI_HOME")
+        os.environ["VAANI_HOME"] = self._tmp.name
+        self.store = SettingsStore()
+
+    def tearDown(self) -> None:
+        if self._old is None:
+            os.environ.pop("VAANI_HOME", None)
+        else:
+            os.environ["VAANI_HOME"] = self._old
+        self._tmp.cleanup()
+
+    def test_defaults_come_from_dictation_config(self) -> None:
+        from vaani.dictation.config import DictationConfig
+
+        effective = self.store.effective()
+        self.assertEqual(effective["llm_fewshot"], DictationConfig.llm_fewshot)
+        self.assertEqual(effective["llm_min_words"], DictationConfig.llm_min_words)
+
+    def test_patch_persists_and_survives_reload(self) -> None:
+        self.store.patch({"llm_fewshot": 0, "llm_min_words": 12})
+        reloaded = SettingsStore().effective()
+        self.assertEqual((reloaded["llm_fewshot"], reloaded["llm_min_words"]), (0, 12))
+
+    def test_invalid_values_rejected(self) -> None:
+        for bad in ({"llm_fewshot": 9}, {"llm_min_words": -1}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    self.store.patch(bad)

@@ -60,6 +60,10 @@ export interface Settings {
   llm_enabled: boolean;
   llm_model: string;
   llm_timeout_s: number;
+  /** Few-shot examples in the clean-up prompt (0-5); fewer is faster on small CPUs. */
+  llm_fewshot: number;
+  /** Utterances shorter than this many words skip the LLM (rules only). */
+  llm_min_words: number;
   whisper_model: string;
   commands_enabled: boolean;
   tone_profile_overrides: Record<string, ToneProfile>;

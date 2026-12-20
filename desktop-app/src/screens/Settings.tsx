@@ -48,6 +48,8 @@ export function Settings({ apiClient }: SettingsProps) {
   const [draftCommandHotkey, setDraftCommandHotkey] = useState("");
   const [draftLlmModel, setDraftLlmModel] = useState("");
   const [draftLlmTimeout, setDraftLlmTimeout] = useState("");
+  const [draftLlmFewshot, setDraftLlmFewshot] = useState("");
+  const [draftLlmMinWords, setDraftLlmMinWords] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [needsRestart, setNeedsRestart] = useState(false);
   const [newToneExe, setNewToneExe] = useState("");
@@ -89,6 +91,8 @@ export function Settings({ apiClient }: SettingsProps) {
       setDraftCommandHotkey(s.command_hotkey);
       setDraftLlmModel(s.llm_model);
       setDraftLlmTimeout(String(s.llm_timeout_s));
+      setDraftLlmFewshot(String(s.llm_fewshot));
+      setDraftLlmMinWords(String(s.llm_min_words));
       loaded.current = true;
     }, () => {});
     apiClient.devices().then((res) => setDevices(res.devices), () => {});
@@ -295,6 +299,51 @@ export function Settings({ apiClient }: SettingsProps) {
                 return;
               }
               void applyPatch({ llm_timeout_s: parsed }, "llm_timeout_s");
+            }}
+          />
+        </Field>
+        <Field
+          label="Examples in the prompt (0-5, fewer is faster)"
+          htmlFor="settings-llm-fewshot"
+          error={fieldErrors.llm_fewshot}
+        >
+          <input
+            id="settings-llm-fewshot"
+            type="number"
+            step="1"
+            min="0"
+            max="5"
+            value={draftLlmFewshot}
+            onChange={(e) => setDraftLlmFewshot(e.target.value)}
+            onBlur={() => {
+              const parsed = Number(draftLlmFewshot);
+              if (!Number.isInteger(parsed) || parsed < 0 || parsed > 5) {
+                setFieldErrors((prev) => ({ ...prev, llm_fewshot: "must be a whole number from 0 to 5" }));
+                return;
+              }
+              void applyPatch({ llm_fewshot: parsed }, "llm_fewshot");
+            }}
+          />
+        </Field>
+        <Field
+          label="Skip the LLM for utterances shorter than (words)"
+          htmlFor="settings-llm-min-words"
+          error={fieldErrors.llm_min_words}
+        >
+          <input
+            id="settings-llm-min-words"
+            type="number"
+            step="1"
+            min="0"
+            value={draftLlmMinWords}
+            onChange={(e) => setDraftLlmMinWords(e.target.value)}
+            onBlur={() => {
+              const parsed = Number(draftLlmMinWords);
+              if (!Number.isInteger(parsed) || parsed < 0) {
+                setFieldErrors((prev) => ({ ...prev, llm_min_words: "must be a whole number, 0 or more" }));
+                return;
+              }
+              void applyPatch({ llm_min_words: parsed }, "llm_min_words");
             }}
           />
         </Field>

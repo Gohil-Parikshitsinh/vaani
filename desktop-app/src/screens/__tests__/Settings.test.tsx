@@ -16,6 +16,8 @@ const SETTINGS: SettingsType = {
   llm_enabled: true,
   llm_model: "llama3.2:3b",
   llm_timeout_s: 1.5,
+  llm_fewshot: 2,
+  llm_min_words: 8,
   whisper_model: "small",
   commands_enabled: true,
   tone_profile_overrides: { "slack.exe": "casual" },
@@ -70,6 +72,32 @@ describe("Settings", () => {
     await userEvent.tab();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("hotkey must not be empty");
+  });
+
+  it("patches the LLM tuning fields on blur and rejects out-of-range values locally", async () => {
+    const client = makeClient();
+    const user = userEvent.setup();
+    render(<Settings apiClient={client} />);
+    const fewshot = await screen.findByLabelText<HTMLInputElement>(/Examples in the prompt/);
+    expect(fewshot.value).toBe("2");
+    await user.clear(fewshot);
+    await user.type(fewshot, "0");
+    await user.tab();
+    await waitFor(() => expect(client.patchSettings).toHaveBeenCalledWith({ llm_fewshot: 0 }));
+
+    const minWords = screen.getByLabelText<HTMLInputElement>(/Skip the LLM/);
+    expect(minWords.value).toBe("8");
+    await user.clear(minWords);
+    await user.type(minWords, "12");
+    await user.tab();
+    await waitFor(() => expect(client.patchSettings).toHaveBeenCalledWith({ llm_min_words: 12 }));
+
+    (client.patchSettings as ReturnType<typeof vi.fn>).mockClear();
+    await user.clear(fewshot);
+    await user.type(fewshot, "9");
+    await user.tab();
+    expect(await screen.findByText("must be a whole number from 0 to 5")).toBeInTheDocument();
+    expect(client.patchSettings).not.toHaveBeenCalled();
   });
 
   it("shows a restart banner when a patch response says needs_restart", async () => {
