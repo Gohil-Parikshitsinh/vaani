@@ -27,6 +27,7 @@ import io
 import json
 import tempfile
 import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -580,6 +581,19 @@ def _recv_json(ws: Any, timeout_s: float = 60.0) -> Any:
     return value
 
 
+def _wait_for_subscriber(engine, timeout_s: float = 10.0) -> None:
+    """First-message auth has no acknowledgement frame: the server reads and checks the
+    token, and only then subscribes to the engine. Publishing right after `send_text(token)`
+    can therefore race ahead of the subscription and be delivered to nobody, which made
+    the test wait forever (seen once on Linux CI, 2026-12-20). Wait until the server has
+    actually subscribed before publishing."""
+    deadline = time.monotonic() + timeout_s
+    while not engine._subs:
+        if time.monotonic() > deadline:
+            raise AssertionError("server never subscribed to the engine's events")
+        time.sleep(0.01)
+
+
 class EventsWebSocketTests(_ApiTestCase):
     def test_query_token_auth_and_event_delivery(self) -> None:
         with self.client.websocket_connect(f"/events?token={TOKEN}") as ws:
@@ -601,6 +615,7 @@ class EventsWebSocketTests(_ApiTestCase):
     def test_first_message_auth_fallback_accepts_plain_token(self) -> None:
         with self.client.websocket_connect("/events") as ws:
             ws.send_text(TOKEN)
+            _wait_for_subscriber(self.engine)
             self.engine.publish({"type": "mic_level", "level": 123.0})
             message = _recv_json(ws)
         self.assertEqual(message, {"type": "mic_level", "level": 123.0})
@@ -608,6 +623,7 @@ class EventsWebSocketTests(_ApiTestCase):
     def test_first_message_auth_fallback_accepts_json_token(self) -> None:
         with self.client.websocket_connect("/events") as ws:
             ws.send_text(json.dumps({"token": TOKEN}))
+            _wait_for_subscriber(self.engine)
             self.engine.publish({"type": "partial", "segment_id": 1, "text": "hi"})
             message = _recv_json(ws)
         self.assertEqual(message, {"type": "partial", "segment_id": 1, "text": "hi"})
