@@ -37,6 +37,7 @@ from vaani.desktop.interfaces import (
     TextInjector,
 )
 from vaani.desktop.settings import DesktopSettings
+from vaani.desktop.single_instance import AnotherInstanceError, InstanceLock
 import numpy as np
 
 from vaani.dictation.pipeline import DictationSession
@@ -214,8 +215,12 @@ class DictationApp:
         log_text: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.perf_counter,
         on_event: Callable[[object], None] | None = None,
+        instance_lock=None,
     ) -> None:
         self._session = session
+        # One dictation engine per Windows session: two running at once would both type every
+        # dictation (see vaani/desktop/single_instance.py). Injectable for tests.
+        self._instance_lock = instance_lock if instance_lock is not None else InstanceLock()
         self._hotkey = hotkey
         self._audio = audio
         self._injector = injector
@@ -272,6 +277,10 @@ class DictationApp:
         message) exactly as before.
         """
         try:
+            if not self._instance_lock.acquire():
+                raise AnotherInstanceError(
+                    "another copy of Vaani is already running dictation on this PC"
+                )
             self._audio.open()
             self._hotkey.start(self._on_hotkey_event)
             self._safe_emit(StateEvent("idle"))
@@ -301,6 +310,10 @@ class DictationApp:
             self._session.close()
         except Exception:
             logger.exception("session.close() failed")
+        try:
+            self._instance_lock.release()
+        except Exception:
+            logger.exception("instance_lock.release() failed")
         self._safe_emit(StateEvent("stopped"))
 
     # -- 5B event bus ---------------------------------------------------------------------
