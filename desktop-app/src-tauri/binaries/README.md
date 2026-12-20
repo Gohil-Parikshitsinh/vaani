@@ -16,10 +16,11 @@ This directory holds the PyInstaller-built `vaani-backend` sidecar that `tauri.c
   the `desktop-app-windows` CI job always runs the real PyInstaller build before any `cargo`
   command runs on that runner, so the real `vaani-backend-x86_64-pc-windows-msvc.exe` (and the
   real `_internal/`) are already in place by the time `cargo build` (invoked by `npm run tauri
-  build`) looks for them. If you build on Windows locally without running
-  `packaging\build_all.ps1` first, `cargo check`/`tauri dev`'s underlying `cargo build` will
-  fail with "file not found" for the Windows-triple name -- run the packaging scripts first, or
-  add your own placeholder the same way the Linux one is done here.
+  build`) looks for them. For a local **debug** build on Windows (`npm run tauri dev`),
+  `build.rs` writes a gitignored placeholder `vaani-backend-x86_64-pc-windows-msvc.exe` if the
+  real one is missing, so dev mode works without running the packaging scripts first. A
+  **release** build (`npm run tauri build`) still fails if the real sidecar is missing, so an
+  installer can never ship with the placeholder -- run `packaging\build_all.ps1` for that.
 
 Nothing in this directory (placeholders or real build output) should ever be executed except
 by Tauri's own bundler/sidecar-spawn machinery. The dev path (`npm run tauri dev`, debug
