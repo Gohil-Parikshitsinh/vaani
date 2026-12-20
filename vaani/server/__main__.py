@@ -213,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn
 
     from vaani.logging_setup import setup_logging
+    from vaani.store_python import real_location
     from vaani.server.api import create_app
     from vaani.server.engine import Engine
     from vaani.server.store import (
@@ -261,6 +262,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Vaani backend listening on http://{HOST}:{port}")
         print(f"Health check (no auth): http://{HOST}:{port}/health")
         print(f"Session token written to {session_file}")
+        real = real_location(session_file)
+        if real is not None:
+            # Microsoft Store Python: Windows redirects this write into a private package
+            # folder, so the path above does not exist for Explorer or the desktop app.
+            print(f"  (Microsoft Store Python: the file is actually at {real})")
         if args.port != 0 and port != args.port:
             print(f"Port {args.port} was busy; using {port} instead")
         print("Press Ctrl+C to stop.")

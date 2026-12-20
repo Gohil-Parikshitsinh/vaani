@@ -7,7 +7,7 @@
 //! resolution logic here -- rather than duplicating it in both `read_session_file` and
 //! `open_log_folder` -- is the "one source of truth" the task asked for.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -84,19 +84,143 @@ fn parse_session_file(contents: &str) -> Result<SessionInfo, serde_json::Error> 
 /// enum) is all that's needed here.
 #[tauri::command]
 pub fn read_session_file() -> Result<SessionInfo, String> {
-    let path = session_path();
+    let primary = session_path();
+    // Microsoft Store Python silently redirects the backend's write of
+    // %APPDATA%\Vaani\session.json into its private package folder (found on the owner's PC,
+    // 2026-12-20), so look there too and use the most recently written candidate.
+    let mut candidates = vec![primary.clone()];
+    if cfg!(windows) && std::env::var_os("VAANI_HOME").is_none() {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            candidates.extend(store_python_redirects(
+                &local,
+                &list_dir_names(&local.join("Packages")),
+                "Roaming",
+                &["Vaani", SESSION_FILENAME],
+            ));
+        }
+    }
+    let path = newest_existing(&candidates).ok_or_else(|| {
+        format!(
+            "session file not available at {} (backend not started yet?)",
+            primary.display()
+        )
+    })?;
     let contents = std::fs::read_to_string(&path)
-        .map_err(|e| format!("session file not available at {}: {e}", path.display()))?;
+        .map_err(|e| format!("session file not readable at {}: {e}", path.display()))?;
     parse_session_file(&contents).map_err(|e| format!("session file is not valid JSON yet: {e}"))
+}
+
+/// Mirrors `vaani/logging_setup.py`'s `log_dir()`: `VAANI_HOME/logs`, else
+/// `%LOCALAPPDATA%\Vaani\logs` on Windows (note: Local, not Roaming like the app-data folder),
+/// else `~/.config/vaani/logs`.
+fn resolve_log_dir(
+    is_windows: bool,
+    env: &dyn Fn(&str) -> Option<String>,
+    home: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(override_dir) = env("VAANI_HOME") {
+        return PathBuf::from(override_dir).join("logs");
+    }
+    if is_windows {
+        if let Some(local) = env("LOCALAPPDATA") {
+            return PathBuf::from(local).join("Vaani").join("logs");
+        }
+        return home
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("AppData")
+            .join("Local")
+            .join("Vaani")
+            .join("logs");
+    }
+    home.unwrap_or_else(|| PathBuf::from("."))
+        .join(".config")
+        .join("vaani")
+        .join("logs")
+}
+
+/// Microsoft Store Python's private copies of a path under %APPDATA% ("Roaming") or
+/// %LOCALAPPDATA% ("Local"): `<LOCALAPPDATA>\Packages\PythonSoftwareFoundation.Python.*\
+/// LocalCache\<kind>\<tail...>`, one per installed Store Python package. Pure: the package
+/// folder names are passed in.
+fn store_python_redirects(
+    local_appdata: &Path,
+    package_dirs: &[String],
+    kind: &str,
+    tail: &[&str],
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for name in package_dirs {
+        if !name.starts_with("PythonSoftwareFoundation.Python.") {
+            continue;
+        }
+        let mut path = local_appdata
+            .join("Packages")
+            .join(name)
+            .join("LocalCache")
+            .join(kind);
+        for part in tail {
+            path = path.join(part);
+        }
+        out.push(path);
+    }
+    out
+}
+
+fn list_dir_names(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The existing candidate with the newest modification time (ties: the earlier candidate).
+fn newest_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, &PathBuf)> = None;
+    for path in candidates {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if best.map_or(true, |(t, _)| modified > t) {
+            best = Some((modified, path));
+        }
+    }
+    best.map(|(_, p)| p.clone())
 }
 
 /// Tauri command backing the About screen's "Open log folder" button (`TODO(6C)`). Always
 /// opens the one fixed, computed app-data path -- never a path built from user input.
 #[tauri::command]
 pub fn open_log_folder() -> Result<(), String> {
-    let dir = app_data_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    // The logs live in %LOCALAPPDATA%\Vaani\logs (vaani/logging_setup.py), not in the
+    // %APPDATA% app-data folder this used to open. Under Microsoft Store Python they are in the
+    // package's LocalCache\Local copy instead; prefer whichever folder actually exists.
+    let primary = resolve_log_dir(cfg!(windows), &|name| std::env::var(name).ok(), home_dir());
+    let mut candidates = vec![primary.clone()];
+    if cfg!(windows) && std::env::var_os("VAANI_HOME").is_none() {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            candidates.extend(store_python_redirects(
+                &local,
+                &list_dir_names(&local.join("Packages")),
+                "Local",
+                &["Vaani", "logs"],
+            ));
+        }
+    }
+    let dir = match newest_existing(&candidates) {
+        Some(existing) => existing,
+        None => {
+            std::fs::create_dir_all(&primary)
+                .map_err(|e| format!("could not create {}: {e}", primary.display()))?;
+            primary
+        }
+    };
     reveal_in_file_explorer(&dir)
 }
 
@@ -205,5 +329,64 @@ mod tests {
     #[test]
     fn rejects_json_missing_required_fields() {
         assert!(parse_session_file(r#"{"token": "abc123"}"#).is_err());
+    }
+
+    #[test]
+    fn log_dir_mirrors_python_log_dir() {
+        let env = |name: &str| {
+            (name == "LOCALAPPDATA").then(|| "C:\\Users\\bob\\AppData\\Local".to_string())
+        };
+        assert_eq!(
+            resolve_log_dir(true, &env, None),
+            PathBuf::from("C:\\Users\\bob\\AppData\\Local")
+                .join("Vaani")
+                .join("logs")
+        );
+        let home_env = |name: &str| (name == "VAANI_HOME").then(|| "/tmp/vh".to_string());
+        assert_eq!(
+            resolve_log_dir(true, &home_env, None),
+            PathBuf::from("/tmp/vh").join("logs")
+        );
+        let none = |_: &str| None;
+        assert_eq!(
+            resolve_log_dir(false, &none, Some(PathBuf::from("/home/bob"))),
+            PathBuf::from("/home/bob/.config/vaani/logs")
+        );
+    }
+
+    #[test]
+    fn store_python_redirects_only_python_packages() {
+        let local = PathBuf::from("L");
+        let dirs = vec![
+            "PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0".to_string(),
+            "Microsoft.WindowsTerminal_8wekyb3d8bbwe".to_string(),
+        ];
+        let got = store_python_redirects(&local, &dirs, "Roaming", &["Vaani", SESSION_FILENAME]);
+        assert_eq!(
+            got,
+            vec![local
+                .join("Packages")
+                .join("PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0")
+                .join("LocalCache")
+                .join("Roaming")
+                .join("Vaani")
+                .join(SESSION_FILENAME)]
+        );
+    }
+
+    #[test]
+    fn newest_existing_picks_the_most_recent_file_and_skips_missing() {
+        let dir = std::env::temp_dir().join(format!("vaani-session-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("older.json");
+        let newer = dir.join("newer.json");
+        let missing = dir.join("missing.json");
+        std::fs::write(&older, "{}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(&newer, "{}").unwrap();
+        let picked = newest_existing(&[missing.clone(), older.clone(), newer.clone()]);
+        assert_eq!(picked, Some(newer.clone()));
+        assert_eq!(newest_existing(&[missing]), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
