@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { VaaniApiClient } from "./api/client";
-import { clearPastedSession, discoverSession, savePastedSession } from "./api/session";
-import { ApiError } from "./api/errors";
+import { savePastedSession } from "./api/session";
+import { connectToBackend } from "./api/connect";
 import type { SessionInfo } from "./api/types";
 import { Button } from "./components/Button";
 import { Card } from "./components/Card";
@@ -28,9 +28,13 @@ const SCREENS: Array<{ id: ScreenId; label: string; icon: IconName }> = [
 function ConnectForm({
   onConnect,
   stale,
+  timedOut = false,
+  onRetry,
 }: {
   onConnect: (session: SessionInfo) => void;
   stale?: SessionInfo | null;
+  timedOut?: boolean;
+  onRetry?: () => void;
 }) {
   const [host, setHost] = useState(stale?.host ?? "127.0.0.1");
   const [port, setPort] = useState(stale ? String(stale.port) : "");
@@ -54,7 +58,12 @@ function ConnectForm({
         <h1 className="vaani-app__title">Vaani</h1>
       </div>
       <Card title="Connect to the backend">
-        {stale ? (
+        {timedOut ? (
+          <p role="alert">
+            Vaani&apos;s background service did not start. Try again, or start it yourself with{" "}
+            <code>python -m vaani serve</code> and paste the port and token it printed.
+          </p>
+        ) : stale ? (
           <p role="alert">
             The saved token no longer works. Vaani makes a new token every time{" "}
             <code>python -m vaani serve</code> starts, so paste the port and token it printed this time.
@@ -75,6 +84,11 @@ function ConnectForm({
           <Button type="submit" variant="primary">
             Connect
           </Button>
+          {onRetry && timedOut && (
+            <Button type="button" onClick={onRetry}>
+              Try again
+            </Button>
+          )}
         </form>
       </Card>
     </main>
@@ -86,33 +100,26 @@ export default function App() {
   const [staleSession, setStaleSession] = useState<SessionInfo | null>(null);
   const [activeScreen, setActiveScreen] = useState<ScreenId>("home");
 
+  const [timedOut, setTimedOut] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
-    void discoverSession().then(async (found) => {
-      if (found) {
-        // The backend makes a new token on every launch, so a session saved from an earlier run is
-        // rejected with 401. Detect that up front and ask for the new one instead of showing every
-        // screen half-broken. Any other failure (backend down, network) keeps the session: the
-        // screens show their own "not running" state for that.
-        try {
-          await new VaaniApiClient(found).status();
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
-            clearPastedSession();
-            if (!cancelled) {
-              setStaleSession(found);
-              setSession(null);
-            }
-            return;
-          }
-        }
-      }
-      if (!cancelled) setSession(found);
+    void connectToBackend({ isCancelled: () => cancelled }).then((result) => {
+      if (cancelled) return;
+      setStaleSession(result.stale);
+      setTimedOut(result.timedOut);
+      setSession(result.session);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  function retryConnect() {
+    setSession(undefined);
+    setAttempt((n) => n + 1);
+  }
 
   const apiClient = useMemo(() => (session ? new VaaniApiClient(session) : null), [session]);
 
@@ -123,13 +130,13 @@ export default function App() {
           <LogoMark size={32} />
           <h1 className="vaani-app__title">Vaani</h1>
         </div>
-        <p className="vaani-app__connecting">Connecting...</p>
+        <p className="vaani-app__connecting">Starting Vaani...</p>
       </main>
     );
   }
 
   if (!session || !apiClient) {
-    return <ConnectForm onConnect={setSession} stale={staleSession} />;
+    return <ConnectForm onConnect={setSession} stale={staleSession} timedOut={timedOut} onRetry={retryConnect} />;
   }
 
   return (
