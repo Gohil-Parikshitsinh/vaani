@@ -1,20 +1,17 @@
 /*
- * Vaani design tokens.
+ * Vaani design tokens (redesign approved 2026-12-20, see the "Vaani desktop app redesign" canvas).
  *
- * - System fonts only (no web-font download, no CDN): Segoe UI on Windows, with Nirmala UI as the
- *   Devanagari/Gujarati fallback (Vaani is English/Hindi/Gujarati), then generic platform fallbacks
- *   for other OSes the dev build might run on.
- * - Light/dark follow `prefers-color-scheme`; no in-app theme toggle exists yet (nothing in the API
- *   or screens needs one for 6A -- add one later behind these same custom properties if asked).
- * - 8px spacing grid via --space-*.
- * - Text-on-background pairs below are chosen for WCAG AA contrast (>= 4.5:1 for body text,
- *   >= 3:1 for large/bold text).
+ * - Calm and minimal: warm off-white ground, ink text, one deep-teal accent.
+ * - System fonts only (no web-font download, no CDN): Segoe UI Variable / Segoe UI on Windows with
+ *   Nirmala UI for Devanagari and Gujarati, then generic platform fallbacks.
+ * - Light/dark follow `prefers-color-scheme`; `data-theme` forces one (used by tests).
+ * - 8px spacing grid via --space-*. Text pairs meet WCAG AA (>= 4.5:1 body text).
  */
 
 :root {
   --font-ui:
-    "Segoe UI", "Nirmala UI", -apple-system, BlinkMacSystemFont, "Noto Sans", "Helvetica Neue",
-    Arial, sans-serif;
+    "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", -apple-system, BlinkMacSystemFont,
+    "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Cascadia Code", "Consolas", ui-monospace, Menlo, monospace;
 
   --space-1: 4px;
@@ -24,61 +21,105 @@
   --space-5: 32px;
   --space-6: 48px;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
 
+  --font-size-xs: 12.5px;
   --font-size-sm: 13px;
   --font-size-md: 15px;
-  --font-size-lg: 20px;
-  --font-size-xl: 28px;
+  --font-size-lg: 17px;
+  --font-size-xl: 30px;
 
-  /* Single accent color (brand): a calm blue-violet, distinct in both themes. */
-  --color-accent: #5b6cff;
+  --control-height: 44px;
+
+  --color-accent: #0b6b58;
+  --color-accent-strong: #084f41;
+  --color-accent-soft: #e6f1ee;
+  --color-accent-on-soft: #0b5446;
   --color-accent-contrast: #ffffff;
 
-  /* Status colors used by the status pill / indicators. */
-  --color-status-idle: #6b7280;
-  --color-status-active: #1a8a5a;
-  --color-status-processing: #b8860b;
-  --color-status-paused: #6b7280;
-  --color-status-error: #c0392b;
+  --color-status-idle: #6b675f;
+  --color-status-active: #0b6b58;
+  --color-status-processing: #8a5a00;
+  --color-status-paused: #8a857b;
+  --color-status-error: #b3402f;
 
-  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent);
+  --color-notice-bg: #fff8ec;
+  --color-notice-border: #f0ddb8;
+  --color-notice-text: #5c4300;
+  --color-notice-strong: #3d2c00;
+  --color-danger: #a3301f;
+
+  --shadow-sm: 0 1px 2px rgba(28, 27, 25, 0.08);
 
   color-scheme: light dark;
 }
 
-/* Light theme (default). */
 :root,
 :root[data-theme="light"] {
-  --color-bg: #f5f6f8;
+  --color-bg: #f6f5f2;
+  --color-sidebar: #fbfaf8;
   --color-surface: #ffffff;
   --color-surface-raised: #ffffff;
-  --color-border: #d9dce1;
-  --color-text: #1a1d23;
-  --color-text-muted: #5b6270;
+  --color-subtle: #f1efea;
+  --color-border: #e7e4dd;
+  --color-border-strong: #d9d5cc;
+  --color-divider: #efece6;
+  --color-text: #1c1b19;
+  --color-text-secondary: #4a4742;
+  --color-text-muted: #6b675f;
 }
 
-/* Dark theme: explicit override for OS dark mode, or a forced `data-theme="dark"` (useful for tests). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-bg: #15171c;
-    --color-surface: #1d2026;
-    --color-surface-raised: #242830;
-    --color-border: #343a45;
-    --color-text: #e8eaed;
-    --color-text-muted: #9aa1ae;
+    --color-bg: #161514;
+    --color-sidebar: #1b1a18;
+    --color-surface: #211f1d;
+    --color-surface-raised: #282624;
+    --color-subtle: #2d2b28;
+    --color-border: #34312d;
+    --color-border-strong: #45413c;
+    --color-divider: #2d2b28;
+    --color-text: #eeece8;
+    --color-text-secondary: #c9c5bd;
+    --color-text-muted: #a39e94;
+    --color-accent: #3fae94;
+    --color-accent-strong: #5cc4aa;
+    --color-accent-soft: #19302a;
+    --color-accent-on-soft: #8fdcc8;
+    --color-accent-contrast: #0e1513;
+    --color-notice-bg: #2b2315;
+    --color-notice-border: #4a3a1c;
+    --color-notice-text: #e7cf9f;
+    --color-notice-strong: #f6e3bd;
+    --color-danger: #f08b7a;
   }
 }
 
 :root[data-theme="dark"] {
-  --color-bg: #15171c;
-  --color-surface: #1d2026;
-  --color-surface-raised: #242830;
-  --color-border: #343a45;
-  --color-text: #e8eaed;
-  --color-text-muted: #9aa1ae;
+  --color-bg: #161514;
+  --color-sidebar: #1b1a18;
+  --color-surface: #211f1d;
+  --color-surface-raised: #282624;
+  --color-subtle: #2d2b28;
+  --color-border: #34312d;
+  --color-border-strong: #45413c;
+  --color-divider: #2d2b28;
+  --color-text: #eeece8;
+  --color-text-secondary: #c9c5bd;
+  --color-text-muted: #a39e94;
+  --color-accent: #3fae94;
+  --color-accent-strong: #5cc4aa;
+  --color-accent-soft: #19302a;
+  --color-accent-on-soft: #8fdcc8;
+  --color-accent-contrast: #0e1513;
+  --color-notice-bg: #2b2315;
+  --color-notice-border: #4a3a1c;
+  --color-notice-text: #e7cf9f;
+  --color-notice-strong: #f6e3bd;
+  --color-danger: #f08b7a;
 }
 
 * {
@@ -95,12 +136,42 @@ body {
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--font-size-md);
+  line-height: 1.45;
   color: var(--color-text);
   background: var(--color-bg);
   -webkit-font-smoothing: antialiased;
 }
 
-/* Visible keyboard focus everywhere; mouse clicks don't get the ring (`:focus-visible`). */
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--color-accent);
+}
+
+/* Shared form-control look (inputs/selects inside Field and elsewhere). */
+input[type="text"],
+input[type="search"],
+input[type="number"],
+select {
+  min-height: var(--control-height);
+  padding: 0 12px;
+  font: inherit;
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+input::placeholder {
+  color: var(--color-text-muted);
+}
+
 :focus {
   outline: none;
 }
@@ -108,5 +179,26 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  border-radius: var(--radius-sm);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

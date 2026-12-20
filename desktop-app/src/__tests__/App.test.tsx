@@ -84,7 +84,7 @@ describe("App", () => {
     render(<App />);
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Idle"));
-    expect(screen.getByRole("heading", { name: "Dictation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ready when you are" })).toBeInTheDocument();
   });
 
   it("renders a connect form when no session can be discovered", async () => {
@@ -100,7 +100,7 @@ describe("App", () => {
     await screen.findByRole("status");
 
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(await screen.findByRole("heading", { name: "Hotkeys" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Shortcuts" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Dictionary" }));
     expect(await screen.findByRole("heading", { name: "Dictionary" })).toBeInTheDocument();

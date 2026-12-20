@@ -1,7 +1,8 @@
 .vaani-about {
   display: flex;
   flex-direction: column;
-  max-width: 560px;
+  gap: 20px;
+  max-width: 640px;
 }
 
 .vaani-about__facts {

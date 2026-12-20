@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { History } from "../History";
+import { dayLabel } from "../format";
 import type { VaaniApiClient } from "../../api/client";
 import type { HistoryEntry } from "../../api/types";
 
@@ -100,5 +101,30 @@ describe("History", () => {
 
     await userEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("Meeting at three.");
+  });
+  it("groups entries by day and filters by language", async () => {
+    const client = makeClient();
+    client.getHistory = vi.fn().mockResolvedValue({
+      entries: [
+        { ...ENTRIES[0], id: 11, language: "hi", final_text: "Kal milte hain." },
+        { ...ENTRIES[0], id: 12, language: "en", final_text: "See you tomorrow." },
+      ],
+    });
+    render(<History apiClient={client} />);
+    expect(await screen.findByText("Kal milte hain.")).toBeInTheDocument();
+    expect(screen.getByText("See you tomorrow.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "हिन्दी" }));
+    expect(screen.getByText("Kal milte hain.")).toBeInTheDocument();
+    expect(screen.queryByText("See you tomorrow.")).not.toBeInTheDocument();
+  });
+});
+
+describe("dayLabel", () => {
+  it("names today and yesterday, and dates further back", () => {
+    const now = new Date(2026, 11, 20, 10, 0, 0);
+    expect(dayLabel(new Date(2026, 11, 20, 8, 0).toISOString(), now)).toBe("Today");
+    expect(dayLabel(new Date(2026, 11, 19, 23, 0).toISOString(), now)).toBe("Yesterday");
+    expect(dayLabel(new Date(2026, 11, 10, 9, 0).toISOString(), now)).not.toMatch(/Today|Yesterday/);
+    expect(dayLabel("not a date", now)).toBe("Earlier");
   });
 });

@@ -184,6 +184,7 @@ reasoning) and one packaging-safety gap (`.gitignore` not protecting the committ
 placeholder from an accidental overwrite-and-commit); see `docs/OVERNIGHT_LOG.md`'s Phase 7 sections and
 `docs/DECISIONS.md`'s matching P7 entries for the full history, including robustness gaps found and
 deliberately left unfixed (named, not silently dropped).
+Desktop app UI redesigned (2026-12-20) to the owner-approved "Vaani desktop app redesign" canvas: warm neutral theme with one teal accent, keycap shortcuts, language segmented control, AI clean-up notice, day-grouped history, friendly app names; shared helpers in desktop-app/src/screens/format.ts and src/components/{Icon,Keycaps,keys,Segmented}. Checked in a real browser against `python -m vaani serve --no-engine`; the Tauri window itself is not yet re-checked on Windows.
 The overnight autonomous run (branch `overnight`) is now complete: all 7 phases built, reviewed, and
 CI-green. See `docs/MORNING.md` for the owner's hand-off (what to check first, in what order, and how to
 merge `overnight` into `dev` once satisfied). Remaining live checks (not urgent, all pre-existing from

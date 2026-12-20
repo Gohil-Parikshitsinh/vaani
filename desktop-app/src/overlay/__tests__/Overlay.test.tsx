@@ -49,13 +49,13 @@ describe("Overlay", () => {
     await waitFor(() => expect(controls.show).toHaveBeenCalled());
   });
 
-  it("shows 'Processing...' on the processing state", async () => {
+  it("shows 'Writing it down...' on the processing state", async () => {
     render(<Overlay windowControls={fakeControls()} />);
     await waitFor(() => expect(onEventCallback).toBeDefined());
 
     onEventCallback!({ type: "state", state: "processing" });
 
-    expect(await screen.findByText("Processing...")).toBeInTheDocument();
+    expect(await screen.findByText("Writing it down...")).toBeInTheDocument();
   });
 
   it("shows an error message, then hides again once the state returns to idle", async () => {

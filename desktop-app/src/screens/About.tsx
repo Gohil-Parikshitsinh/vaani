@@ -69,19 +69,17 @@ export function About({ apiClient, session }: AboutProps) {
         <dl className="vaani-about__facts">
           <dt>Version</dt>
           <dd>{version ?? FALLBACK_VERSION}</dd>
-          <dt>Backend</dt>
-          <dd>{apiClient.debugDescribe()}</dd>
-          <dt>Session host:port</dt>
+          <dt>Background service</dt>
           <dd>
             {session.host}:{session.port}
           </dd>
-          <dt>Engine state</dt>
+          <dt>Engine</dt>
           <dd>{status?.state ?? "unknown"}</dd>
-          <dt>Whisper model</dt>
+          <dt>Speech model</dt>
           <dd>{status?.model ?? "unknown"}</dd>
-          <dt>Ollama/LLM available</dt>
+          <dt>AI clean-up (Ollama)</dt>
           <dd>{status ? (status.llm_available ? "Yes" : "No") : "unknown"}</dd>
-          <dt>Voice commands available</dt>
+          <dt>Voice editing</dt>
           <dd>{status ? (status.commands_available ? "Yes" : "No") : "unknown"}</dd>
         </dl>
       </Card>
@@ -104,7 +102,7 @@ export function About({ apiClient, session }: AboutProps) {
 
       <Card title="Transcribe a WAV file">
         <p className="vaani-about__hint">
-          Test the pipeline without holding the hotkey -- upload a 16-bit PCM WAV clip.
+          Test Vaani without a microphone: choose a 16-bit PCM WAV recording.
         </p>
         <label className="vaani-about__file-label" htmlFor="about-wav-upload">
           WAV file
@@ -132,7 +130,7 @@ export function About({ apiClient, session }: AboutProps) {
             </p>
             <p>
               <strong>Language:</strong> {transcribeResult.language} &middot;{" "}
-              <strong>Path:</strong> {transcribeResult.path}
+              <strong>Clean-up:</strong> {transcribeResult.path}
             </p>
           </div>
         )}

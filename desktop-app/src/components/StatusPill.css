@@ -1,39 +1,28 @@
 .vaani-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: 999px;
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-border);
+  gap: 8px;
   font-size: var(--font-size-sm);
   font-weight: 600;
-  color: var(--color-text);
+  color: var(--color-text-secondary);
 }
 
 .vaani-status-pill__dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--color-status-idle);
 }
 
-.vaani-status-pill[data-tone="idle"] {
-  color: var(--color-status-idle);
+.vaani-status-pill[data-tone="active"] .vaani-status-pill__dot {
+  background: var(--color-status-active);
 }
-
-.vaani-status-pill[data-tone="active"] {
-  color: var(--color-status-active);
+.vaani-status-pill[data-tone="processing"] .vaani-status-pill__dot {
+  background: var(--color-status-processing);
 }
-
-.vaani-status-pill[data-tone="processing"] {
-  color: var(--color-status-processing);
+.vaani-status-pill[data-tone="paused"] .vaani-status-pill__dot {
+  background: var(--color-status-paused);
 }
-
-.vaani-status-pill[data-tone="paused"] {
-  color: var(--color-status-paused);
-}
-
-.vaani-status-pill[data-tone="error"] {
-  color: var(--color-status-error);
+.vaani-status-pill[data-tone="error"] .vaani-status-pill__dot {
+  background: var(--color-status-error);
 }

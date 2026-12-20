@@ -56,8 +56,9 @@ describe("Settings", () => {
 
   it("loads and displays current settings", async () => {
     render(<Settings apiClient={makeClient()} />);
-    expect(await screen.findByDisplayValue("ctrl+win")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("right_alt")).toBeInTheDocument();
+    expect(await screen.findByText("Right Alt")).toBeInTheDocument();
+    expect(screen.getByText("Ctrl")).toBeInTheDocument();
+    expect(screen.getByText("Win")).toBeInTheDocument();
     expect(screen.getByText("Microphone Array (default)")).toBeInTheDocument();
   });
 
@@ -67,7 +68,9 @@ describe("Settings", () => {
     });
     render(<Settings apiClient={client} />);
 
-    const input = await screen.findByLabelText("Dictate hotkey");
+    await userEvent.click(await screen.findByRole("button", { name: "Change dictate shortcut" }));
+    const input = screen.getByLabelText("Dictate shortcut");
+    expect(input).toHaveValue("ctrl+win");
     await userEvent.clear(input);
     await userEvent.tab();
 
@@ -85,7 +88,7 @@ describe("Settings", () => {
     await user.tab();
     await waitFor(() => expect(client.patchSettings).toHaveBeenCalledWith({ llm_fewshot: 0 }));
 
-    const minWords = screen.getByLabelText<HTMLInputElement>(/Skip the LLM/);
+    const minWords = screen.getByLabelText<HTMLInputElement>(/Skip AI for phrases/);
     expect(minWords.value).toBe("8");
     await user.clear(minWords);
     await user.type(minWords, "12");
@@ -106,10 +109,10 @@ describe("Settings", () => {
     });
     render(<Settings apiClient={client} />);
 
-    const select = await screen.findByLabelText("Whisper model");
-    await userEvent.selectOptions(select, "base");
+    await userEvent.click(await screen.findByRole("radio", { name: /^Fast/ }));
+    expect(client.patchSettings).toHaveBeenCalledWith({ whisper_model: "base" });
 
-    expect(await screen.findByText("Restart needed")).toBeInTheDocument();
+    expect(await screen.findByText("Restart needed.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Restart engine" }));
     expect(client.restartEngine).toHaveBeenCalled();
   });
@@ -120,15 +123,15 @@ describe("Settings", () => {
 
     expect(await screen.findByText(/slack.exe/)).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText("Executable name"), "Code.exe");
-    await userEvent.selectOptions(screen.getByLabelText("Profile"), "formal");
+    await userEvent.type(screen.getByLabelText("App (executable name)"), "Code.exe");
+    await userEvent.selectOptions(screen.getByLabelText("Tone"), "formal");
     await userEvent.click(screen.getByRole("button", { name: "Add" }));
 
     expect(client.patchSettings).toHaveBeenCalledWith({
       tone_profile_overrides: { "slack.exe": "casual", "Code.exe": "formal" },
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove slack.exe" }));
     expect(client.patchSettings).toHaveBeenCalledWith({ tone_profile_overrides: {} });
   });
 
@@ -141,12 +144,12 @@ describe("Settings", () => {
     await waitFor(() => expect(client.transcribeFile).toHaveBeenCalledOnce());
     const [blob] = (client.transcribeFile as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(blob).toBeInstanceOf(Blob);
-    expect(await screen.findByText(/Elapsed: 120ms/)).toBeInTheDocument();
+    expect(await screen.findByText(/Transcribed a test clip in 120 ms/)).toBeInTheDocument();
   });
 
   it("renders the 'start with Windows' toggle as disabled outside a Tauri runtime", async () => {
     render(<Settings apiClient={makeClient()} />);
-    await screen.findByDisplayValue("ctrl+win");
+    await screen.findByText("Right Alt");
     // jsdom (this test environment) has no `__TAURI_INTERNALS__` marker, so `isTauriRuntime()`
     // is false and the toggle stays disabled -- the real desktop app enables it once
     // `get_autostart_enabled` resolves (src-tauri/src/autostart.rs).

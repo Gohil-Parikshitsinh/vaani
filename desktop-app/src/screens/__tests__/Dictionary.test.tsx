@@ -62,7 +62,7 @@ describe("Dictionary", () => {
     await userEvent.selectOptions(screen.getByLabelText("Language"), "en");
     await waitFor(() => expect(client.getDictionary).toHaveBeenCalledWith("en"));
 
-    await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    await userEvent.click(screen.getAllByRole("button", { name: /^Remove / })[0]);
     expect(client.removeDictionaryTerm).toHaveBeenCalledWith("Parikshitsinh", "en");
   });
 
@@ -73,7 +73,7 @@ describe("Dictionary", () => {
     render(<Dictionary apiClient={client} />);
     await screen.findByText("Parikshitsinh");
 
-    await userEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    await userEvent.click(screen.getAllByRole("button", { name: /^Remove / })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("filter by its language first");
   });
 });
