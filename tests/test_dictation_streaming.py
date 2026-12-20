@@ -164,7 +164,7 @@ class StreamingTranscriberPromptTest(unittest.TestCase):
 
     def test_context_trimmed_to_context_chars(self) -> None:
         transcriber = FakeTranscriber(["a" * 500, "next"])
-        config = DictationConfig(context_chars=10)
+        config = DictationConfig(context_chars=10, punctuation_seed=False)
         st = StreamingTranscriber(transcriber, config=config)
         try:
             st.start()
@@ -195,6 +195,85 @@ class StreamingTranscriberPromptTest(unittest.TestCase):
         prompt1, _, _ = transcriber.calls[1]
         self.assertEqual(len(prompt1), 20)
         self.assertTrue(prompt1.endswith("seed"))
+
+
+class StreamingTranscriberPunctuationSeedTest(unittest.TestCase):
+    """Whisper copies its prompt's style; a punctuated seed in the spoken language keeps commas
+    and full stops in the output. Never used before the language is known (an English seed in
+    front of Hindi speech risks romanised Hindi)."""
+
+    def _first_prompts(self, transcriber, config, utterances=1):
+        st = StreamingTranscriber(transcriber, config=config)
+        prompts = []
+        try:
+            for _ in range(utterances):
+                before = len(transcriber.calls)
+                st.start()
+                st.submit(_segment(0))
+                st.finish()
+                prompts.append(transcriber.calls[before][0])
+        finally:
+            st.close()
+        return prompts
+
+    def test_fixed_language_gets_its_own_seed(self) -> None:
+        (prompt,) = self._first_prompts(FakeTranscriber(["नमस्ते"], language="hi"), DictationConfig(language="hi"))
+        self.assertTrue(prompt.startswith("नमस्ते, यह एक छोटा नोट है।"))
+
+    def test_auto_mode_first_utterance_has_no_seed(self) -> None:
+        (prompt,) = self._first_prompts(FakeTranscriber(["hello"], language="en"), DictationConfig())
+        self.assertIsNone(prompt)
+
+    def test_auto_mode_reuses_last_utterances_language_for_the_seed(self) -> None:
+        prompts = self._first_prompts(
+            FakeTranscriber(["hello there", "second one"], language="en"), DictationConfig(), utterances=2
+        )
+        self.assertIsNone(prompts[0])
+        self.assertTrue(prompts[1].startswith("Hello, this is a short note."))
+
+    def test_later_segments_in_the_same_utterance_get_the_seed(self) -> None:
+        transcriber = FakeTranscriber(["hello world", "next"], language="en")
+        st = StreamingTranscriber(transcriber, config=DictationConfig())
+        try:
+            st.start()
+            st.submit(_segment(0))
+            st.submit(_segment(1))
+            st.finish()
+        finally:
+            st.close()
+        prompt1 = transcriber.calls[1][0]
+        self.assertTrue(prompt1.startswith("Hello, this is a short note."))
+        self.assertTrue(prompt1.endswith("hello world"))
+
+    def test_seed_can_be_turned_off(self) -> None:
+        (prompt,) = self._first_prompts(
+            FakeTranscriber(["hello"], language="en"), DictationConfig(language="en", punctuation_seed=False)
+        )
+        self.assertIsNone(prompt)
+
+    def test_a_segment_that_only_echoes_the_seed_is_dropped(self) -> None:
+        transcriber = FakeTranscriber(["Hello, this is a short note. Is everything clear? Yes, thanks."])
+        st = StreamingTranscriber(transcriber, config=DictationConfig(language="en"))
+        try:
+            st.start()
+            st.submit(_segment(0))
+            result = st.finish()
+        finally:
+            st.close()
+        self.assertEqual(result.dropped, [(0, "prompt_echo")])
+        self.assertEqual(result.text, "")
+
+    def test_ordinary_short_reply_that_overlaps_the_seed_is_kept(self) -> None:
+        transcriber = FakeTranscriber(["Yes, thanks."])
+        st = StreamingTranscriber(transcriber, config=DictationConfig(language="en"))
+        try:
+            st.start()
+            st.submit(_segment(0))
+            result = st.finish()
+        finally:
+            st.close()
+        self.assertEqual(result.dropped, [])
+        self.assertEqual(result.text, "Yes, thanks.")
 
 
 class StreamingTranscriberLanguageTest(unittest.TestCase):

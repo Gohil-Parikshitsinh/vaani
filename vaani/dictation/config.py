@@ -27,6 +27,7 @@ class DictationConfig:
     max_segment_s: float = 12.0
     language: str | None = None
     context_chars: int = 200
+    punctuation_seed: bool = True
     beam_size: int = 1
     llm_model: str = "llama3.2:3b"
     llm_timeout_s: float = 1.5
