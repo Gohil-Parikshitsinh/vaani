@@ -116,11 +116,26 @@ class ChatTests(unittest.TestCase):
         self.assertIn("ollama pull missing-model", ctx.exception.spoken)
 
     def test_unreachable_server_does_not_crash(self):
+        # Connecting to a closed loopback port is refused immediately on Linux, but on
+        # some Windows environments (observed on GitHub's windows-latest runners) it is
+        # silently dropped instead and the call times out -- a real platform/network
+        # difference, not a chat.py bug. Force a short timeout so that, if this run
+        # hits that case, the test fails fast (in well under a second) rather than
+        # waiting the full chat.TIMEOUT_S (120s) before asserting; accept either
+        # message, since both mean "nothing is there" to the caller.
         config.OLLAMA_URL = f"http://127.0.0.1:{_unused_port()}"
         config.CHAT_MODEL = "test-model"
-        with self.assertRaises(chat.ChatError) as ctx:
-            list(chat.sentences("hello"))
-        self.assertIn("Can't reach Ollama", ctx.exception.spoken)
+        old_timeout = chat.TIMEOUT_S
+        chat.TIMEOUT_S = 1.0
+        try:
+            with self.assertRaises(chat.ChatError) as ctx:
+                list(chat.sentences("hello"))
+        finally:
+            chat.TIMEOUT_S = old_timeout
+        if "taking too long" in ctx.exception.spoken:
+            pass  # timed out instead of refusing -- acceptable, see comment above
+        else:
+            self.assertIn("Can't reach Ollama", ctx.exception.spoken)
 
     def test_timeout_gives_a_different_message_than_unreachable(self):
         server = _start_server(_slow(0.5, "hello"))

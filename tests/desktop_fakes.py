@@ -6,19 +6,29 @@ from typing import Callable
 
 import numpy as np
 
-from vaani.desktop.interfaces import AppInfo, HotkeyEvent, InjectMethod, InjectResult
+from vaani.desktop.interfaces import (
+    AppInfo,
+    HotkeyEvent,
+    InjectMethod,
+    InjectResult,
+    dispatch_hotkey_callback,
+)
 
 
 class FakeHotkey:
-    """start(cb) stores the callback; fire(event) calls it, as the real listener's thread would."""
+    """start(cb) stores the callback; fire(event, chord) calls it, as the real listener's
+    thread would -- including backward compatibility for a legacy one-argument callback (see
+    `dispatch_hotkey_callback`). `chord` defaults to "dictate" (the pre-3A-and-only chord), so
+    existing single-chord tests that call `fire(event)` keep working unchanged.
+    """
 
     def __init__(self) -> None:
-        self._callback: Callable[[HotkeyEvent], None] | None = None
+        self._callback: Callable[..., None] | None = None
         self.running = False
         self.start_calls = 0
         self.stop_calls = 0
 
-    def start(self, callback: Callable[[HotkeyEvent], None]) -> None:
+    def start(self, callback: Callable[..., None]) -> None:
         self._callback = callback
         self.running = True
         self.start_calls += 1
@@ -27,9 +37,9 @@ class FakeHotkey:
         self.running = False
         self.stop_calls += 1
 
-    def fire(self, event: HotkeyEvent) -> None:
+    def fire(self, event: HotkeyEvent, chord: str = "dictate") -> None:
         if self._callback is not None:
-            self._callback(event)
+            dispatch_hotkey_callback(self._callback, event, chord)
 
 
 class FakeInjector:

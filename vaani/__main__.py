@@ -2,8 +2,11 @@
 
 With no subcommand this keeps starting the existing wake-word assistant exactly as
 before (`vaani.main.run()`). `python -m vaani dictate [options]` starts the Phase 2
-dictation app (`vaani.desktop.app.main`). Any other subcommand prints a usage message
-and exits with status 2.
+dictation app (`vaani.desktop.app.main`). `python -m vaani serve [options]` starts the
+Phase 5 local backend service (`vaani.server.__main__.main` -- the "real" implementation;
+this is a thin routing wrapper, so `python -m vaani serve ...` and
+`python -m vaani.server ...` behave identically). Any other subcommand prints a usage
+message and exits with status 2.
 """
 from __future__ import annotations
 
@@ -25,7 +28,15 @@ def main(argv: list[str] | None = None) -> int:
 
         return _dictate_main(rest)
 
-    print(f"usage: python -m vaani [dictate] ...\nunknown subcommand: {subcommand!r}", file=sys.stderr)
+    if subcommand == "serve":
+        from .server.__main__ import main as _serve_main
+
+        return _serve_main(rest)
+
+    print(
+        f"usage: python -m vaani [dictate|serve] ...\nunknown subcommand: {subcommand!r}",
+        file=sys.stderr,
+    )
     return 2
 
 

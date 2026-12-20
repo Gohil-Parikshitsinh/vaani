@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import numpy as np
@@ -92,9 +93,12 @@ class WhisperBackendImportTest(unittest.TestCase):
         _uninstall_fake_faster_whisper()
         from vaani.dictation import whisper_backend
 
-        # faster_whisper is a real dependency in requirements.txt but is not installed
-        # in this sandbox; models_available() must say so without raising.
-        self.assertFalse(whisper_backend.models_available())
+        # faster_whisper is a real dependency in requirements.txt, so it IS actually
+        # installed in CI (unlike some local sandboxes) -- find_spec() would genuinely
+        # find it there. Patch it to simulate the package being absent, so this test
+        # checks models_available()'s behavior rather than the ambient environment.
+        with unittest.mock.patch.object(whisper_backend.importlib.util, "find_spec", return_value=None):
+            self.assertFalse(whisper_backend.models_available())
 
 
 class WhisperBackendFakeModelTest(unittest.TestCase):

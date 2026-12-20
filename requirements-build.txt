@@ -1,0 +1,15 @@
+# Build-only dependencies for packaging `vaani/server/__main__.py` into the
+# `vaani-backend` sidecar binary the desktop app (Tauri) spawns (see
+# packaging/build_backend.ps1). Not needed to run or test Vaani itself --
+# never installed by .github/workflows/ci.yml's python-windows/python-linux jobs,
+# only by desktop-app-windows's packaging step.
+#
+# Version pinned (not "latest") per this project's dependency convention: 6.22.3 is the
+# newest PyInstaller release as of 2026-12-19 (checked via `pip index versions
+# pyinstaller`), itself from the 6.x series that has shipped since 2023 and is what
+# PyInstaller's own docs currently recommend for Python 3.12 support. Confirmed in this
+# sandbox: `pip install -r requirements-build.txt` succeeds, and a real (Linux-mode)
+# PyInstaller build of vaani/server/__main__.py with this exact version produces a
+# working binary (see packaging/build_backend.ps1's own docstring and the Phase 7C
+# report for the full verification).
+pyinstaller==6.22.3

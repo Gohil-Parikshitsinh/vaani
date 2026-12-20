@@ -1,0 +1,36 @@
+[package]
+name = "vaani"
+version = "0.1.0"
+description = "Vaani -- offline, on-device voice dictation (desktop shell)"
+authors = ["Parikshitsinh Gohil"]
+edition = "2021"
+rust-version = "1.77.2"
+
+# See https://v2.tauri.app/start/create-project/#manual-setup
+[lib]
+name = "vaani_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+ureq = { version = "3", default-features = false, features = ["rustls", "json", "gzip"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_Threading"] }

@@ -26,6 +26,8 @@ from vaani.desktop.interfaces import (
     InjectMethod,
     InjectResult,
     TextInjector,
+    accepts_hotkey_chord_arg,
+    dispatch_hotkey_callback,
 )
 from vaani.desktop.settings import DesktopSettings
 from desktop_fakes import FakeAudioSource, FakeForegroundApp, FakeHotkey, FakeInjector
@@ -87,6 +89,7 @@ class DesktopSettingsTests(unittest.TestCase):
         s = DesktopSettings()
         self.assertEqual(s.hotkey, "ctrl+win")
         self.assertEqual(s.hotkey_mode, "hold")
+        self.assertEqual(s.command_hotkey, "right_alt")
         self.assertEqual(s.min_hold_ms, 150)
         self.assertEqual(s.max_hold_s, 120.0)
         self.assertIsNone(s.mic_device)
@@ -107,6 +110,10 @@ class DesktopSettingsTests(unittest.TestCase):
     def test_env_override_str(self):
         s = DesktopSettings.from_env({"VAANI_HOTKEY": "right alt"})
         self.assertEqual(s.hotkey, "right alt")
+
+    def test_env_override_command_hotkey(self):
+        s = DesktopSettings.from_env({"VAANI_COMMAND_HOTKEY": "f9"})
+        self.assertEqual(s.command_hotkey, "f9")
 
     def test_env_override_mic_device_uses_short_name(self):
         s = DesktopSettings.from_env({"VAANI_MIC": "USB Microphone"})
@@ -167,6 +174,10 @@ class DesktopSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DesktopSettings(hotkey="  ")
 
+    def test_validate_empty_command_hotkey(self):
+        with self.assertRaises(ValueError):
+            DesktopSettings(command_hotkey="  ")
+
     def test_validate_hotkey_mode(self):
         with self.assertRaises(ValueError):
             DesktopSettings(hotkey_mode="double-tap")
@@ -199,12 +210,28 @@ class FakeHotkeyTests(unittest.TestCase):
         self.assertIsInstance(FakeHotkey(), HotkeyListener)
 
     def test_start_stores_callback_and_fire_invokes_it(self):
+        # Legacy one-argument callback (pre-3A): still called with just the event.
         hotkey = FakeHotkey()
         seen = []
         hotkey.start(seen.append)
         hotkey.fire(HotkeyEvent.PRESS)
         hotkey.fire(HotkeyEvent.RELEASE)
         self.assertEqual(seen, [HotkeyEvent.PRESS, HotkeyEvent.RELEASE])
+
+    def test_fire_default_chord_is_dictate(self):
+        hotkey = FakeHotkey()
+        seen = []
+        hotkey.start(lambda event, chord: seen.append((event, chord)))
+        hotkey.fire(HotkeyEvent.PRESS)
+        self.assertEqual(seen, [(HotkeyEvent.PRESS, "dictate")])
+
+    def test_fire_with_explicit_chord_name(self):
+        hotkey = FakeHotkey()
+        seen = []
+        hotkey.start(lambda event, chord: seen.append((event, chord)))
+        hotkey.fire(HotkeyEvent.PRESS, "command")
+        hotkey.fire(HotkeyEvent.RELEASE, "command")
+        self.assertEqual(seen, [(HotkeyEvent.PRESS, "command"), (HotkeyEvent.RELEASE, "command")])
 
     def test_running_flag_and_call_counts(self):
         hotkey = FakeHotkey()
@@ -219,6 +246,47 @@ class FakeHotkeyTests(unittest.TestCase):
     def test_fire_before_start_is_a_no_op(self):
         hotkey = FakeHotkey()
         hotkey.fire(HotkeyEvent.PRESS)  # must not raise
+
+
+class HotkeyCallbackDispatchTests(unittest.TestCase):
+    """3A: callback(event, chord) is the canonical HotkeyListener.start() signature, but a
+    callback that only accepts (event) -- pre-3A code -- must still work unchanged."""
+
+    def test_two_arg_function_accepts_chord(self):
+        def cb(event, chord):
+            pass
+
+        self.assertTrue(accepts_hotkey_chord_arg(cb))
+
+    def test_one_arg_function_does_not_accept_chord(self):
+        def cb(event):
+            pass
+
+        self.assertFalse(accepts_hotkey_chord_arg(cb))
+
+    def test_bound_method_with_only_self_and_event(self):
+        class Receiver:
+            def on_event(self, event):
+                pass
+
+        self.assertFalse(accepts_hotkey_chord_arg(Receiver().on_event))
+
+    def test_var_positional_accepts_chord(self):
+        self.assertTrue(accepts_hotkey_chord_arg(lambda *args: None))
+
+    def test_list_append_builtin_does_not_accept_chord(self):
+        # list.append has exactly one introspectable positional parameter on Python 3.12.
+        self.assertFalse(accepts_hotkey_chord_arg([].append))
+
+    def test_dispatch_calls_one_arg_callback_with_event_only(self):
+        seen = []
+        dispatch_hotkey_callback(seen.append, HotkeyEvent.PRESS, "dictate")
+        self.assertEqual(seen, [HotkeyEvent.PRESS])
+
+    def test_dispatch_calls_two_arg_callback_with_event_and_chord(self):
+        seen = []
+        dispatch_hotkey_callback(lambda e, c: seen.append((e, c)), HotkeyEvent.PRESS, "command")
+        self.assertEqual(seen, [(HotkeyEvent.PRESS, "command")])
 
 
 class FakeInjectorTests(unittest.TestCase):

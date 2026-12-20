@@ -1,0 +1,39 @@
+.vaani-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: 999px;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.vaani-status-pill__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.vaani-status-pill[data-tone="idle"] {
+  color: var(--color-status-idle);
+}
+
+.vaani-status-pill[data-tone="active"] {
+  color: var(--color-status-active);
+}
+
+.vaani-status-pill[data-tone="processing"] {
+  color: var(--color-status-processing);
+}
+
+.vaani-status-pill[data-tone="paused"] {
+  color: var(--color-status-paused);
+}
+
+.vaani-status-pill[data-tone="error"] {
+  color: var(--color-status-error);
+}

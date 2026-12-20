@@ -1,0 +1,92 @@
+.vaani-app {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.vaani-app__title {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  margin: 0 0 var(--space-4) 0;
+  color: var(--color-text);
+}
+
+.vaani-connect-form {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.vaani-connect-form input {
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+}
+
+.vaani-connect-form button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.vaani-shell {
+  display: flex;
+  height: 100%;
+}
+
+.vaani-shell__nav {
+  width: 180px;
+  flex: none;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+  padding: var(--space-4) var(--space-3);
+}
+
+.vaani-shell__title {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  margin: 0 0 var(--space-4) 0;
+  color: var(--color-text);
+}
+
+.vaani-shell__nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.vaani-shell__nav-button {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-2);
+  cursor: pointer;
+}
+
+.vaani-shell__nav-button:hover {
+  background: var(--color-bg);
+}
+
+.vaani-shell__nav-button[aria-current="page"] {
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
+  font-weight: 600;
+}
+
+.vaani-shell__content {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-4);
+}

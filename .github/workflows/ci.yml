@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  push:
+    branches: [overnight, dev, main]
+  pull_request:
+    branches: [overnight, dev, main]
+  workflow_dispatch:
+
+jobs:
+  python-windows:
+    name: Python tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run intent tests
+        run: python tests/test_intent.py
+
+      - name: Check dictate CLI --help (no heavy imports)
+        run: python -m vaani dictate --help
+
+      - name: Check dictation file CLI --help (no heavy imports)
+        run: python -m vaani.dictation --help
+
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-windows-test-output
+          path: |
+            **/*.log
+          if-no-files-found: ignore
+
+  python-linux:
+    name: Python tests (Linux, fast sanity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Run intent tests
+        run: python tests/test_intent.py
+
+      - name: Check dictate CLI --help (no heavy imports)
+        run: python -m vaani dictate --help
+
+      - name: Check dictation file CLI --help (no heavy imports)
+        run: python -m vaani.dictation --help
+
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-linux-test-output
+          path: |
+            **/*.log
+          if-no-files-found: ignore
+
+  desktop-app-windows:
+    name: Desktop app (Windows, Tauri build)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+          cache: "npm"
+          cache-dependency-path: desktop-app/package-lock.json
+
+      - name: Set up Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build (cargo registry + src-tauri/target)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-app/src-tauri -> target
+
+      # Phase 7C: a Python toolchain is needed on this job only to PyInstaller-build the
+      # `vaani-backend` sidecar before `npm run tauri build` runs -- `tauri-build`'s build
+      # script hard-fails cargo's build if `tauri.conf.json`'s `externalBin`/`resources`
+      # entries don't already exist on disk for this runner's target triple (see
+      # packaging/build_all.ps1's own docstring). Same Python version as the
+      # `python-windows`/`python-linux` jobs above, for consistency (no reason to differ).
+      - name: Set up Python 3.12 (for the backend sidecar build)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install backend + build dependencies
+        working-directory: .
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-build.txt
+
+      - name: Build backend sidecar (PyInstaller)
+        working-directory: .
+        run: .\packaging\build_backend.ps1
+
+      - name: Place sidecar binary/resources for Tauri bundling
+        working-directory: .
+        run: .\packaging\place_sidecar.ps1
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build Tauri app (release, with installer bundling)
+        run: npm run tauri build
+
+      - name: Upload built app / installer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vaani-desktop-windows
+          path: |
+            desktop-app/src-tauri/target/release/bundle/**
+            desktop-app/src-tauri/target/release/vaani.exe
+          if-no-files-found: warn

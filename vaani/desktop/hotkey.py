@@ -19,9 +19,19 @@ import time
 from ctypes import wintypes
 from typing import Callable
 
-from vaani.desktop.interfaces import HotkeyError, HotkeyEvent
+from vaani.desktop.interfaces import HotkeyError, HotkeyEvent, dispatch_hotkey_callback
 from vaani.desktop.settings import DesktopSettings
 from vaani.desktop.win32 import INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP
+
+# Name of the chord driving ordinary dictation (unchanged from before Phase 3A) and of the new
+# Phase 3A command chord. `validate_hotkey_chords`/`WindowsHotkeyListener` always use exactly
+# these two names; 3D will add command behavior under the "command" name.
+DICTATE_CHORD_NAME = "dictate"
+COMMAND_CHORD_NAME = "command"
+
+# The command chord is always hold-to-talk: a command is "say this while holding a key", not a
+# toggle, regardless of settings.hotkey_mode (which only configures the dictate chord's mode).
+COMMAND_CHORD_MODE = "hold"
 
 # --------------------------------------------------------------------------------------------
 # Virtual-key codes (stable, documented Windows constants -- safe to use at import time; no
@@ -128,6 +138,115 @@ def parse_chord(spec: str) -> Chord:
     all_vks: frozenset[int] = frozenset().union(*groups)
     has_win_or_alt = bool(all_vks & _WIN_OR_ALT_VKS)
     return Chord(spec=spec, groups=tuple(groups), all_vks=all_vks, has_win_or_alt=has_win_or_alt)
+
+
+def chord_subsumes(entailed: Chord, source: Chord) -> bool:
+    """True if holding every group of `source` necessarily also satisfies every group of
+    `entailed` -- i.e. `source` is the "bigger"/"more specific" chord and `entailed` always
+    fires alongside (or instead of) it.
+
+    A group `g_entailed` is necessarily satisfied whenever some group of `source` is a subset
+    of it: `source`'s group is satisfied by at least one held key, and if that whole group is
+    contained in `g_entailed`, that same held key also satisfies `g_entailed`, whichever key
+    of the (possibly several) in `g_entailed` -- and whichever of `g_entailed`'s own candidate
+    keys -- actually got pressed. This holds regardless of which specific keys were chosen, so
+    it is true for every possible press, not just one example.
+    """
+    return all(
+        any(g_source <= g_entailed for g_source in source.groups) for g_entailed in entailed.groups
+    )
+
+
+def chords_overlap(a: Chord, b: Chord) -> bool:
+    """True if `a` and `b` cannot be configured as two independent hotkeys: either one chord's
+    keys always also satisfy the other (subsumption, e.g. "ctrl+win" and "ctrl+shift+win", or
+    "alt" and "right_alt" -- identical chords also overlap, trivially subsuming each other), or
+    they simply share a required key (e.g. "ctrl+win" and "ctrl+alt" both require some form of
+    Ctrl). Sharing a key is rejected even without subsumption: holding all of both chords' keys
+    at once satisfies both simultaneously, and which one's PRESS actually fires first then
+    depends on incidental press order and MultiChordHotkeyRouter's internal (unspecified to the
+    user) iteration order over its chords -- an ambiguity a hotkey configuration must not have,
+    not just a subsumption relationship."""
+    if a.all_vks & b.all_vks:
+        return True
+    return chord_subsumes(a, b) or chord_subsumes(b, a)
+
+
+def validate_hotkey_chords(settings: DesktopSettings) -> dict[str, Chord]:
+    """Parse the "dictate" and "command" chords from `settings` and check they do not overlap
+    (see `chords_overlap`). Pure (no Win32 call), so it runs -- and is tested -- on any
+    platform; `WindowsHotkeyListener.__init__` calls it before anything Windows-specific.
+
+    Raises HotkeyError, not ValueError: an overlapping chord configuration is specifically a
+    hotkey-subsystem startup failure, same category as the real Win32 listener failing to
+    install its hook.
+    """
+    dictate = parse_chord(settings.hotkey)
+    command = parse_chord(settings.command_hotkey)
+    if chords_overlap(dictate, command):
+        raise HotkeyError(
+            f"hotkey {settings.hotkey!r} and command_hotkey {settings.command_hotkey!r} overlap "
+            "(one chord's keys always also satisfy the other) -- choose chords that cannot be "
+            "satisfied by the same key press"
+        )
+    return {DICTATE_CHORD_NAME: dictate, COMMAND_CHORD_NAME: command}
+
+
+class MultiChordHotkeyRouter:
+    """Watches several named chords over one physical key stream and enforces that at most one
+    is "active" (mid-dictation/mid-command) at a time.
+
+    Every key/tick event is always fed to every chord's own `ChordStateMachine` -- so each
+    machine's held-key tracking and `needs_menu_mask` stay correct regardless of what else is
+    going on, and the Start-menu/menu-bar mask keeps working for a chord even while another
+    chord is active -- but a PRESS is only forwarded (and the chord marked active) when no
+    other chord is currently active, and a RELEASE/CANCEL is only forwarded for whichever
+    chord is currently active. A chord whose own PRESS was swallowed this way later produces a
+    RELEASE/CANCEL from its own machine (it has no idea it was suppressed); that, too, is
+    silently dropped here -- "ignored, not queued, not erroring", per spec.
+    """
+
+    def __init__(self, machines: dict[str, ChordStateMachine]) -> None:
+        if not machines:
+            raise ValueError("MultiChordHotkeyRouter needs at least one named chord")
+        self._machines = dict(machines)
+        self._active_name: str | None = None
+
+    @property
+    def active_name(self) -> str | None:
+        return self._active_name
+
+    @property
+    def machines(self) -> dict[str, ChordStateMachine]:
+        return self._machines
+
+    def on_key(
+        self, vk: int, is_down: bool, injected: bool, t: float | None = None
+    ) -> list[tuple[str, HotkeyEvent]]:
+        routed: list[tuple[str, HotkeyEvent]] = []
+        for name, machine in self._machines.items():
+            for event in machine.on_key(vk, is_down, injected, t):
+                routed.extend(self._route(name, event))
+        return routed
+
+    def tick(self, t: float | None = None) -> list[tuple[str, HotkeyEvent]]:
+        routed: list[tuple[str, HotkeyEvent]] = []
+        for name, machine in self._machines.items():
+            for event in machine.tick(t):
+                routed.extend(self._route(name, event))
+        return routed
+
+    def _route(self, name: str, event: HotkeyEvent) -> list[tuple[str, HotkeyEvent]]:
+        if event is HotkeyEvent.PRESS:
+            if self._active_name is not None:
+                return []  # another chord is already active: ignored
+            self._active_name = name
+            return [(name, event)]
+        # RELEASE or CANCEL: only the currently-active chord's own end is forwarded.
+        if self._active_name == name:
+            self._active_name = None
+            return [(name, event)]
+        return []
 
 
 class ChordStateMachine:
@@ -363,28 +482,46 @@ class WindowsHotkeyListener:
 
     def __init__(self, settings: DesktopSettings) -> None:
         self._settings = settings
-        self._chord = parse_chord(settings.hotkey)
-        self._machine: ChordStateMachine | None = None
+        # Pure (no Win32 call): runs, and is tested, on any platform. Raises HotkeyError at
+        # construction time if the two configured chords overlap.
+        self._chords = validate_hotkey_chords(settings)
+        self._router: MultiChordHotkeyRouter | None = None
         self.running = False
-        self._callback: Callable[[HotkeyEvent], None] | None = None
+        self._callback: Callable[..., None] | None = None
         self._hook_thread: threading.Thread | None = None
         self._dispatch_thread: threading.Thread | None = None
         self._timer_thread: threading.Thread | None = None
-        self._queue: "queue.Queue[HotkeyEvent | None]" = queue.Queue()
+        self._queue: "queue.Queue[tuple[HotkeyEvent, str] | None]" = queue.Queue()
         self._stop_flag = threading.Event()
         self._hook_thread_id: int | None = None
         self._hook_proc_ref = None  # keep the ctypes callback alive for as long as it's installed
         self._ready = threading.Event()
         self._start_error: HotkeyError | None = None
 
-    def start(self, callback: Callable[[HotkeyEvent], None]) -> None:
+    def start(self, callback: Callable[..., None]) -> None:
+        """`callback` is called as `callback(event, chord_name)`; a legacy single-argument
+        callback (`callback(event)`) is still supported -- see
+        `vaani.desktop.interfaces.dispatch_hotkey_callback`."""
         if sys.platform != "win32":
             raise HotkeyError("WindowsHotkeyListener requires Windows (sys.platform == 'win32')")
         if self.running:
             return
         self._callback = callback
-        self._machine = ChordStateMachine(
-            self._chord, self._settings.hotkey_mode, self._settings.min_hold_ms, self._settings.max_hold_s
+        self._router = MultiChordHotkeyRouter(
+            {
+                DICTATE_CHORD_NAME: ChordStateMachine(
+                    self._chords[DICTATE_CHORD_NAME],
+                    self._settings.hotkey_mode,
+                    self._settings.min_hold_ms,
+                    self._settings.max_hold_s,
+                ),
+                COMMAND_CHORD_NAME: ChordStateMachine(
+                    self._chords[COMMAND_CHORD_NAME],
+                    COMMAND_CHORD_MODE,
+                    self._settings.min_hold_ms,
+                    self._settings.max_hold_s,
+                ),
+            }
         )
         self._stop_flag.clear()
         self._ready.clear()
@@ -435,19 +572,22 @@ class WindowsHotkeyListener:
                         injected = bool(info.flags & _LLKHF_INJECTED)
                         vk_code = info.vkCode
                         now = time.monotonic()
-                        assert self._machine is not None
-                        # Read the flag BEFORE on_key: processing this key-up may clear it.
-                        mask_pending = self._machine.needs_menu_mask
-                        for event in self._machine.on_key(vk_code, is_down, injected, now):
-                            self._queue.put(event)
-                        if (
-                            not injected
-                            and is_up
-                            and mask_pending
-                            and vk_code in self._chord.all_vks
-                            and vk_code in _WIN_OR_ALT_VKS
-                        ):
-                            _send_menu_mask_key()
+                        router = self._router
+                        assert router is not None
+                        # Read each chord's flag BEFORE on_key: processing this key-up may
+                        # clear it. Every chord's own machine is checked -- not just whichever
+                        # one is currently "active" -- so the mask still fires for a chord
+                        # whose PRESS the router is suppressing (see MultiChordHotkeyRouter).
+                        mask_pending = {
+                            name: machine.needs_menu_mask for name, machine in router.machines.items()
+                        }
+                        for name, event in router.on_key(vk_code, is_down, injected, now):
+                            self._queue.put((event, name))
+                        if not injected and is_up and vk_code in _WIN_OR_ALT_VKS:
+                            for name, machine in router.machines.items():
+                                if mask_pending[name] and vk_code in machine.chord.all_vks:
+                                    _send_menu_mask_key()
+                                    break  # one mask key-up suffices even if several chords needed it
             except Exception:
                 pass  # the hook proc must never raise; a misbehaving hook gets silently removed
             return user32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -480,15 +620,16 @@ class WindowsHotkeyListener:
 
     def _dispatch_loop(self) -> None:
         while True:
-            event = self._queue.get()
-            if event is None:
+            item = self._queue.get()
+            if item is None:
                 if self._stop_flag.is_set() and self._queue.empty():
                     return
                 continue
+            event, chord_name = item
             callback = self._callback
             if callback is not None:
                 try:
-                    callback(event)
+                    dispatch_hotkey_callback(callback, event, chord_name)
                 except Exception:
                     pass  # a misbehaving caller callback must not kill the dispatcher thread
             if self._stop_flag.is_set() and self._queue.empty():
@@ -496,7 +637,7 @@ class WindowsHotkeyListener:
 
     def _timer_loop(self) -> None:
         while not self._stop_flag.wait(0.1):
-            machine = self._machine
-            if machine is not None:
-                for event in machine.tick(time.monotonic()):
-                    self._queue.put(event)
+            router = self._router
+            if router is not None:
+                for name, event in router.tick(time.monotonic()):
+                    self._queue.put((event, name))

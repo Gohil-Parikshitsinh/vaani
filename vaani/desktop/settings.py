@@ -21,6 +21,7 @@ _ENV_NAME_OVERRIDES = {"mic_device": "VAANI_MIC"}
 class DesktopSettings:
     hotkey: str = "ctrl+win"
     hotkey_mode: str = "hold"
+    command_hotkey: str = "right_alt"
     min_hold_ms: float = 150
     max_hold_s: float = 120.0
     mic_device: str | None = None
@@ -39,6 +40,8 @@ class DesktopSettings:
     def validate(self) -> None:
         if not self.hotkey.strip():
             raise ValueError("hotkey must not be empty")
+        if not self.command_hotkey.strip():
+            raise ValueError("command_hotkey must not be empty")
         if self.hotkey_mode not in _HOTKEY_MODES:
             raise ValueError(f"hotkey_mode must be one of {sorted(_HOTKEY_MODES)}, got {self.hotkey_mode!r}")
         if self.newline_mode not in _NEWLINE_MODES:

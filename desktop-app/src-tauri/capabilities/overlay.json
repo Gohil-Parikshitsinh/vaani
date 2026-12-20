@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "Capability for the overlay window (src/overlay/Overlay.tsx): it discovers the session the same way the main window does, and shows/hides itself as it sees /events state changes. It never gets window-management permissions beyond its own show/hide -- click-through and initial visibility are fixed by Rust at window creation (src-tauri/src/overlay.rs), not controllable from the page.",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "allow-read-session-file"
+  ]
+}

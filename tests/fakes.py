@@ -83,6 +83,15 @@ class FakeLLM:
             raise response
         return response
 
+    # Matches enough of OllamaLLM's public surface (available()/warmup()) for tests that
+    # exercise build_session()'s real wiring/warmup/speed-probe logic with this fake
+    # standing in for the real network client.
+    def available(self, timeout_s: float = 1.0) -> bool:
+        return True
+
+    def warmup(self, timeout_s: float = 60) -> float:
+        return 0.0
+
 
 class FakeClock:
     """A callable clock for Tracer, advanced manually instead of sleeping in real time."""

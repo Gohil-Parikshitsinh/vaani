@@ -4,6 +4,7 @@ to return a session backed by tests/fakes.py."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -170,7 +171,13 @@ def _good(text: str) -> str:
 def _make_fake_build_session(transcriber_script, llm_responses):
     def _fake_build_session(config=None, *, whisper_model="small", use_llm=True,
                              llm_model=None, warmup=False, on_event=None, log=print):
+        # llm_min_words=0: this fake build_session feeds short scripted transcripts
+        # ("hi", "hello from the test", ...) through tests that expect the LLM path; the
+        # real default (8) would reroute them to the rules path instead. Applied via
+        # dataclasses.replace() (not just a fallback default) because cli.main() always
+        # passes a concrete config (from DictationConfig.from_env()), never None.
         config = config if config is not None else DictationConfig()
+        config = dataclasses.replace(config, llm_min_words=0)
         vad = FakeVAD([0.1, 0.1, 0.1] + [0.9] * 10 + [0.05] * 60)
         transcriber = FakeTranscriber(list(transcriber_script))
         llm = FakeLLM(list(llm_responses)) if use_llm else None
