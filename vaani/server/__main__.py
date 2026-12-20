@@ -101,7 +101,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--lang",
-        choices=("en", "hi", "gu"),
+        choices=("en", "hi", "gu", "roman"),
         default=None,
         help="force a language instead of auto-detect, for this launch only (overrides "
         "settings.json)",

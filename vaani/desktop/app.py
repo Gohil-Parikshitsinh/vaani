@@ -836,7 +836,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hotkey", default=None, help="chord to hold/press, e.g. ctrl+win (default: ctrl+win)")
     parser.add_argument("--mode", choices=("hold", "toggle"), default=None, help="hold-to-talk or press-to-toggle")
     parser.add_argument("--mic", default=None, help="microphone device name or index")
-    parser.add_argument("--lang", choices=("en", "hi", "gu"), default=None, help="force a language instead of auto-detect")
+    parser.add_argument("--lang", choices=("en", "hi", "gu", "roman"), default=None, help="force a language instead of auto-detect")
     parser.add_argument("--no-llm", action="store_true", help="disable the LLM clean-up pass (rule-based only)")
     parser.add_argument("--model", default="small", help="Whisper model size (default: small)")
     parser.add_argument("--llm-model", default=None, help="Ollama model name for clean-up")

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appName, formatTime } from "../format";
+import { LANGUAGE_NAMES, appName, formatTime } from "../format";
 
 describe("appName", () => {
   it("shows friendly names for known apps and tidies unknown ones", () => {
@@ -16,5 +16,11 @@ describe("formatTime", () => {
     const text = formatTime(new Date(2026, 11, 19, 10, 20).toISOString());
     expect(text).not.toMatch(/2026/);
     expect(formatTime("nope")).toBe("nope");
+  });
+});
+
+describe("LANGUAGE_NAMES", () => {
+  it("names the English-letters mode", () => {
+    expect(LANGUAGE_NAMES.roman).toBe("Hinglish");
   });
 });

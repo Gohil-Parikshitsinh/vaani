@@ -110,6 +110,10 @@ utterances (under `VAANI_DICT_LLM_MIN_WORDS`, default 8 words) always skip the L
 alone are enough there. `--no-llm` still forces rule-based-only clean-up unconditionally if you'd rather not
 rely on the probe. Setting `--lang` avoids wrong language detection.
 
+`--lang roman` (the app's **Hinglish** option) types Hindi and Gujarati in English letters instead of
+Devanagari/Gujarati script, e.g. "kem cho, kaisa chal raha hai sab": Whisper decodes as English with a
+romanised example sentence in its prompt. Its accuracy on real voices has not been measured yet.
+
 `--debug` writes status/timing logs to a rotating file under `%LOCALAPPDATA%\Vaani\logs\vaani.log` (5 x 1 MB);
 what you dictate is never written there unless `--log-text` is also given (both are separate, independent
 gates -- `--debug` alone never exposes transcript text). Common failures (no microphone, mic in use by

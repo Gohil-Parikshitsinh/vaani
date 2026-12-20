@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+import random
 import unittest
 from pathlib import Path
 
@@ -163,7 +164,10 @@ class StreamingTranscriberPromptTest(unittest.TestCase):
         self.assertIsNone(prompt0)
 
     def test_context_trimmed_to_context_chars(self) -> None:
-        transcriber = FakeTranscriber(["a" * 500, "next"])
+        # Varied text (not "a" * 500, which the repetition filter rightly drops as a loop).
+        rng = random.Random(7)
+        long_text = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz ") for _ in range(500))
+        transcriber = FakeTranscriber([long_text, "next"])
         config = DictationConfig(context_chars=10, punctuation_seed=False)
         st = StreamingTranscriber(transcriber, config=config)
         try:
@@ -174,7 +178,7 @@ class StreamingTranscriberPromptTest(unittest.TestCase):
         finally:
             st.close()
         prompt1, _, _ = transcriber.calls[1]
-        self.assertEqual(prompt1, "a" * 10)
+        self.assertEqual(prompt1, long_text.strip()[-10:])
 
     def test_prompt_trimmed_to_max_prompt_chars_from_the_left(self) -> None:
         transcriber = FakeTranscriber(["seed", "next"])
@@ -274,6 +278,50 @@ class StreamingTranscriberPunctuationSeedTest(unittest.TestCase):
             st.close()
         self.assertEqual(result.dropped, [])
         self.assertEqual(result.text, "Yes, thanks.")
+
+
+class StreamingTranscriberRomanModeTest(unittest.TestCase):
+    """language="roman": Hindi/Gujarati typed in English letters. Whisper is told "en" (so it
+    stays in Latin letters) and the prompt carries a romanised Hindi/Gujarati seed."""
+
+    def test_whisper_decodes_as_english_with_the_romanised_seed(self) -> None:
+        transcriber = FakeTranscriber(["kem cho gujarat"], language="en")
+        st = StreamingTranscriber(transcriber, config=DictationConfig(language="roman"))
+        try:
+            st.start()
+            st.submit(_segment(0))
+            result = st.finish()
+        finally:
+            st.close()
+        prompt, language, _ = transcriber.calls[0]
+        self.assertEqual(language, "en")
+        self.assertTrue(prompt.startswith("kem cho, majama?"))
+        self.assertEqual(result.language, "roman")
+        self.assertEqual(result.text, "kem cho gujarat")
+
+    def test_config_accepts_roman(self) -> None:
+        self.assertEqual(DictationConfig(language="roman").language, "roman")
+
+
+class StreamingTranscriberRepetitionTest(unittest.TestCase):
+    def _run(self, text: str):
+        st = StreamingTranscriber(FakeTranscriber([text]), config=DictationConfig())
+        try:
+            st.start()
+            st.submit(_segment(0, seconds=4.0))
+            return st.finish()
+        finally:
+            st.close()
+
+    def test_repeated_phrase_hallucination_is_dropped(self) -> None:
+        result = self._run("I am the one who is " + "the one who is " * 30)
+        self.assertEqual(result.dropped, [(0, "repetitive")])
+
+    def test_ordinary_long_sentence_is_kept(self) -> None:
+        text = "Please send the quarterly report to Priya before the meeting on Friday, and copy the finance team."
+        result = self._run(text)
+        self.assertEqual(result.dropped, [])
+        self.assertEqual(result.text, text)
 
 
 class StreamingTranscriberLanguageTest(unittest.TestCase):

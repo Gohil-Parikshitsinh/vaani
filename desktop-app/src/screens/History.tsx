@@ -8,13 +8,14 @@ import "./History.css";
 
 const HISTORY_LIMIT = 100;
 
-type LanguageFilter = "" | "en" | "hi" | "gu";
+type LanguageFilter = "" | "en" | "hi" | "gu" | "roman";
 
 const LANGUAGE_FILTERS: Array<{ value: LanguageFilter; label: string }> = [
   { value: "", label: "All" },
   { value: "en", label: "English" },
   { value: "hi", label: "हिन्दी" },
   { value: "gu", label: "ગુજરાતી" },
+  { value: "roman", label: "Hinglish" },
 ];
 
 export interface HistoryProps {

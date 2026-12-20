@@ -166,7 +166,10 @@ describe("Home", () => {
     expect(client.patchSettings).toHaveBeenCalledWith({ language: "hi" });
     await userEvent.click(screen.getByRole("radio", { name: "Auto" }));
     expect(client.patchSettings).toHaveBeenCalledWith({ language: null });
+    await userEvent.click(screen.getByRole("radio", { name: "Hinglish" }));
+    expect(client.patchSettings).toHaveBeenCalledWith({ language: "roman" });
   });
+
   it("hides Pause when the engine is not running", async () => {
     const client = makeClient({ status: vi.fn().mockResolvedValue({ ...STATUS, state: "stopped" }) });
     render(<Home apiClient={client} session={SESSION} />);

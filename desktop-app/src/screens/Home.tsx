@@ -18,13 +18,15 @@ const DEFAULT_COMMAND_HOTKEY = "right_alt";
 // section 8), unbounded in practice but rarely above a few thousand for normal speaking volume.
 const MIC_LEVEL_SCALE = 4_000;
 
-type LanguageValue = "auto" | "en" | "hi" | "gu";
+type LanguageValue = "auto" | "en" | "hi" | "gu" | "roman";
 
 const LANGUAGE_OPTIONS: Array<{ value: LanguageValue; label: string }> = [
   { value: "auto", label: "Auto" },
   { value: "en", label: "English" },
   { value: "hi", label: "हिन्दी" },
   { value: "gu", label: "ગુજરાતી" },
+  // Hindi/Gujarati typed in English letters, e.g. "kem cho, kaisa chal raha hai?"
+  { value: "roman", label: "Hinglish" },
 ];
 
 const HEADLINES: Record<EngineState, string> = {

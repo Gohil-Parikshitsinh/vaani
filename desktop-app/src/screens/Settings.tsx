@@ -40,6 +40,7 @@ const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "en", label: "English" },
   { value: "hi", label: "Hindi" },
   { value: "gu", label: "Gujarati" },
+  { value: "roman", label: "Hinglish / Gujlish (in English letters)" },
 ];
 const TONE_LABELS: Record<ToneProfile, string> = {
   neutral: "Neutral",
@@ -317,7 +318,7 @@ export function Settings({ apiClient }: SettingsProps) {
       </Card>
 
       <Card title="Language and accuracy">
-        <Field label="Language" htmlFor="settings-language" hint="Auto-detect works best for mixed speech.">
+        <Field label="Language" htmlFor="settings-language" hint="Hinglish types Hindi and Gujarati in English letters, e.g. kem cho, kaisa chal raha hai.">
           <select
             id="settings-language"
             value={settings.language ?? ""}

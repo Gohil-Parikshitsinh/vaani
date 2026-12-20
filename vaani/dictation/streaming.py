@@ -18,6 +18,7 @@ import dataclasses
 import queue
 import threading
 import time
+import zlib
 from typing import Callable
 
 from vaani.dictation.cleaner import detect_script
@@ -57,7 +58,20 @@ _PUNCTUATION_SEEDS: dict[str, str] = {
     "en": "Hello, this is a short note. Is everything clear? Yes, thanks.",
     "hi": "नमस्ते, यह एक छोटा नोट है। क्या सब ठीक है? हाँ, धन्यवाद।",
     "gu": "નમસ્તે, આ એક નાની નોંધ છે. શું બધું બરાબર છે? હા, આભાર.",
+    # Hindi/Gujarati in English letters (Hinglish/Gujlish), for the "roman" language mode.
+    "roman": "kem cho, majama? haa, badhu saru che. kaisa hai bhai, sab theek hai? Good morning.",
 }
+
+# Vaani language -> the language Whisper is told to decode in. "roman" decodes as English so the
+# output stays in Latin letters; the seed above supplies the romanised Hindi/Gujarati style.
+_WHISPER_LANGUAGE = {"roman": "en"}
+
+
+def _too_repetitive(text: str) -> bool:
+    data = text.strip().encode("utf-8")
+    if len(data) < _COMPRESSION_MIN_CHARS:
+        return False
+    return len(data) / len(zlib.compress(data)) > _COMPRESSION_RATIO_MAX
 
 
 def _is_seed_echo(text: str) -> bool:
@@ -79,7 +93,12 @@ _SUPPORTED_LANGUAGES = frozenset({"en", "hi", "gu"})
 # script of the text it actually produced.
 _SCRIPT_TO_LANGUAGE = {"devanagari": "hi", "gujarati": "gu"}
 
-_LOOP_RUN_THRESHOLD = 5  # same token repeated this many times in a row -> collapse it
+_LOOP_RUN_THRESHOLD = 5
+# Whisper's own hallucination heuristic: text that compresses this well is a repeated phrase
+# ("I am the one who is the one who is ..."), which the single-token loop rule can't see.
+# Only applied to text long enough for the ratio to mean something.
+_COMPRESSION_RATIO_MAX = 2.4
+_COMPRESSION_MIN_CHARS = 60  # same token repeated this many times in a row -> collapse it
 
 _STOP = object()  # sentinel put on the queue to tell the worker thread to exit
 
@@ -307,7 +326,9 @@ class StreamingTranscriber:
 
             start_t = self._clock()
             try:
-                raw = self._transcriber.transcribe(segment.audio, prompt=prompt, language=language)
+                raw = self._transcriber.transcribe(
+                    segment.audio, prompt=prompt, language=_WHISPER_LANGUAGE.get(language, language)
+                )
             except Exception as exc:  # transcriber misbehaved -- keep the worker alive
                 elapsed_ms = (self._clock() - start_t) * 1000.0
                 with self._cv:
@@ -360,6 +381,9 @@ class StreamingTranscriber:
         normalized = _normalize_for_phantom_match(transcript.text)
         if normalized in _PHANTOM_PHRASES and (segment.speech_prob < 0.7 or segment.duration_s < 1.5):
             return False, transcript, "phantom"
+
+        if _too_repetitive(transcript.text):
+            return False, transcript, "repetitive"
 
         if _is_seed_echo(transcript.text):
             return False, transcript, "prompt_echo"

@@ -10,7 +10,9 @@ import typing
 from vaani.dictation.types import FRAME_MS
 
 _PROFILES = {"neutral", "formal", "casual", "verbatim"}
-_LANGUAGES = {None, "en", "hi", "gu"}
+# "roman": Hindi/Gujarati (or mixed with English) typed in English letters, e.g.
+# "kem cho, kaisa chal raha hai?" -- Whisper decodes as English with a romanised-style seed.
+_LANGUAGES = {None, "en", "hi", "gu", "roman"}
 
 _TRUE = {"1", "true", "yes"}
 _FALSE = {"0", "false", "no"}

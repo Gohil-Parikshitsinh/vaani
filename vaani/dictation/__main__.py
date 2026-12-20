@@ -34,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("wav_path", help="Path to a WAV file (any PCM bit depth, any sample rate/channels).")
-    parser.add_argument("--lang", choices=["en", "hi", "gu"], default=None, help="Force a language.")
+    parser.add_argument("--lang", choices=["en", "hi", "gu", "roman"], default=None, help="Force a language.")
     parser.add_argument(
         "--profile",
         choices=["neutral", "formal", "casual", "verbatim"],

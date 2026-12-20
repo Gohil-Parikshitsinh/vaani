@@ -1,6 +1,11 @@
 import type { CleanupPath } from "../api/types";
 
-export const LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", gu: "Gujarati" };
+export const LANGUAGE_NAMES: Record<string, string> = {
+  en: "English",
+  hi: "Hindi",
+  gu: "Gujarati",
+  roman: "Hinglish",
+};
 
 export const PATH_LABELS: Record<CleanupPath, string> = {
   llm: "AI cleaned",
