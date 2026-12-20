@@ -525,3 +525,33 @@ class DictionaryPathIntegrationTests(_TempHomeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FirstRunFreshFolderTests(unittest.TestCase):
+    """Regression: on a fresh machine %APPDATA%\\Vaani does not exist yet, and `python -m vaani serve`
+    crashed with sqlite3.OperationalError "unable to open database file" (owner's first run, 2026-12-20).
+    Every other test pre-creates VAANI_HOME, which is why none of them caught it."""
+
+    def test_history_and_dictionary_create_missing_app_data_folder(self) -> None:
+        from vaani.dictation.dictionary import Dictionary
+        from vaani.server.store import dictionary_path, history_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "does" / "not" / "exist" / "Vaani"
+            old = os.environ.get("VAANI_HOME")
+            os.environ["VAANI_HOME"] = str(home)
+            try:
+                self.assertFalse(home.exists())
+                history = HistoryStore(history_path())
+                dictionary = Dictionary(dictionary_path())
+                settings = SettingsStore()
+                self.assertTrue(history_path().exists())
+                self.assertTrue(dictionary_path().exists())
+                history.close()
+                dictionary.close()
+                del settings
+            finally:
+                if old is None:
+                    os.environ.pop("VAANI_HOME", None)
+                else:
+                    os.environ["VAANI_HOME"] = old

@@ -403,6 +403,9 @@ class HistoryStore:
         self._max_entries = max_entries
         self._now = now
         self._lock = threading.Lock()
+        # First run on a fresh machine: %APPDATA%\Vaani does not exist yet, and SQLite cannot
+        # create a database inside a missing folder ("unable to open database file").
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.executescript(_HISTORY_SCHEMA)
         self._conn.commit()

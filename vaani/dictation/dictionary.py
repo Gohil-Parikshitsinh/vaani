@@ -128,6 +128,9 @@ class Dictionary:
         self._promote_after = promote_after
         self._now = now
         self._lock = threading.Lock()
+        if str(path) != ":memory:":
+            # SQLite cannot create a database inside a missing folder (first run, fresh app-data dir).
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.executescript(_SCHEMA)
         self._conn.execute(
