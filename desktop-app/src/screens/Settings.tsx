@@ -100,7 +100,11 @@ export function Settings({ apiClient }: SettingsProps) {
     }
   }
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
   useEffect(() => {
+    setLoadError(null);
     apiClient.getSettings().then((s) => {
       setSettings(s);
       setDraftHotkey(s.hotkey);
@@ -110,9 +114,11 @@ export function Settings({ apiClient }: SettingsProps) {
       setDraftLlmFewshot(String(s.llm_fewshot));
       setDraftLlmMinWords(String(s.llm_min_words));
       loaded.current = true;
-    }, () => {});
+    }, (err: unknown) => {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    });
     apiClient.devices().then((res) => setDevices(res.devices), () => {});
-  }, [apiClient]);
+  }, [apiClient, loadAttempt]);
 
   async function applyPatch(patch: Partial<SettingsType>, errorField?: keyof SettingsType) {
     try {
@@ -180,7 +186,16 @@ export function Settings({ apiClient }: SettingsProps) {
     return (
       <div className="vaani-page vaani-settings">
         <h1 className="vaani-page__title">Settings</h1>
-        <p className="vaani-page__lede">Loading settings...</p>
+        {loadError ? (
+          <>
+            <p className="vaani-settings__error" role="alert">
+              Could not load settings: {loadError}
+            </p>
+            <Button onClick={() => setLoadAttempt((n) => n + 1)}>Try again</Button>
+          </>
+        ) : (
+          <p className="vaani-page__lede">Loading settings...</p>
+        )}
       </div>
     );
   }

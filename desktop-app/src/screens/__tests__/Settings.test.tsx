@@ -54,6 +54,21 @@ describe("Settings", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows the load error and retries instead of loading forever", async () => {
+    const getSettings = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("unauthorized", "missing or invalid bearer token", 401))
+      .mockResolvedValueOnce(SETTINGS);
+    render(<Settings apiClient={makeClient({ getSettings })} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load settings: missing or invalid bearer token",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Right Alt")).toBeInTheDocument();
+    expect(getSettings).toHaveBeenCalledTimes(2);
+  });
+
   it("loads and displays current settings", async () => {
     render(<Settings apiClient={makeClient()} />);
     expect(await screen.findByText("Right Alt")).toBeInTheDocument();

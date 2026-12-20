@@ -94,6 +94,39 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Connect to the backend" })).toBeInTheDocument();
   });
 
+  it("asks for the new token when the saved one is rejected (backend restarted)", async () => {
+    vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
+    const clear = vi.spyOn(sessionModule, "clearPastedSession").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: "unauthorized", detail: "missing or invalid bearer token" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Connect to the backend" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The saved token no longer works");
+    expect(screen.getByLabelText("Port")).toHaveValue("8765");
+    expect(screen.getByLabelText("Token")).toHaveValue("");
+    expect(clear).toHaveBeenCalled();
+  });
+
+  it("keeps the session when the backend is merely unreachable", async () => {
+    vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
+    const clear = vi.spyOn(sessionModule, "clearPastedSession").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+    expect(clear).not.toHaveBeenCalled();
+  });
+
   it("navigates between screens via the sidebar", async () => {
     vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
     render(<App />);

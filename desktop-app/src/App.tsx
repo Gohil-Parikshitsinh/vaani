@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { VaaniApiClient } from "./api/client";
-import { discoverSession, savePastedSession } from "./api/session";
+import { clearPastedSession, discoverSession, savePastedSession } from "./api/session";
+import { ApiError } from "./api/errors";
 import type { SessionInfo } from "./api/types";
 import { Button } from "./components/Button";
 import { Card } from "./components/Card";
@@ -24,9 +25,15 @@ const SCREENS: Array<{ id: ScreenId; label: string; icon: IconName }> = [
 
 /** A minimal "paste your session" form for browser-dev mode (no Tauri runtime, no URL query
  * params) -- see src/api/session.ts's own doc comment for the three discovery modes. */
-function ConnectForm({ onConnect }: { onConnect: (session: SessionInfo) => void }) {
-  const [host, setHost] = useState("127.0.0.1");
-  const [port, setPort] = useState("");
+function ConnectForm({
+  onConnect,
+  stale,
+}: {
+  onConnect: (session: SessionInfo) => void;
+  stale?: SessionInfo | null;
+}) {
+  const [host, setHost] = useState(stale?.host ?? "127.0.0.1");
+  const [port, setPort] = useState(stale ? String(stale.port) : "");
   const [token, setToken] = useState("");
 
   function handleSubmit(event: FormEvent) {
@@ -47,10 +54,17 @@ function ConnectForm({ onConnect }: { onConnect: (session: SessionInfo) => void 
         <h1 className="vaani-app__title">Vaani</h1>
       </div>
       <Card title="Connect to the backend">
-        <p>
-          Vaani could not find its background service. Start it with <code>python -m vaani serve</code>,
-          then paste the port and token it printed.
-        </p>
+        {stale ? (
+          <p role="alert">
+            The saved token no longer works. Vaani makes a new token every time{" "}
+            <code>python -m vaani serve</code> starts, so paste the port and token it printed this time.
+          </p>
+        ) : (
+          <p>
+            Vaani could not find its background service. Start it with <code>python -m vaani serve</code>,
+            then paste the port and token it printed.
+          </p>
+        )}
         <form className="vaani-connect-form" onSubmit={handleSubmit}>
           <label htmlFor="connect-host">Host</label>
           <input id="connect-host" type="text" value={host} onChange={(e) => setHost(e.target.value)} />
@@ -69,10 +83,35 @@ function ConnectForm({ onConnect }: { onConnect: (session: SessionInfo) => void 
 
 export default function App() {
   const [session, setSession] = useState<SessionInfo | null | undefined>(undefined);
+  const [staleSession, setStaleSession] = useState<SessionInfo | null>(null);
   const [activeScreen, setActiveScreen] = useState<ScreenId>("home");
 
   useEffect(() => {
-    void discoverSession().then(setSession);
+    let cancelled = false;
+    void discoverSession().then(async (found) => {
+      if (found) {
+        // The backend makes a new token on every launch, so a session saved from an earlier run is
+        // rejected with 401. Detect that up front and ask for the new one instead of showing every
+        // screen half-broken. Any other failure (backend down, network) keeps the session: the
+        // screens show their own "not running" state for that.
+        try {
+          await new VaaniApiClient(found).status();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            clearPastedSession();
+            if (!cancelled) {
+              setStaleSession(found);
+              setSession(null);
+            }
+            return;
+          }
+        }
+      }
+      if (!cancelled) setSession(found);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const apiClient = useMemo(() => (session ? new VaaniApiClient(session) : null), [session]);
@@ -90,7 +129,7 @@ export default function App() {
   }
 
   if (!session || !apiClient) {
-    return <ConnectForm onConnect={setSession} />;
+    return <ConnectForm onConnect={setSession} stale={staleSession} />;
   }
 
   return (
