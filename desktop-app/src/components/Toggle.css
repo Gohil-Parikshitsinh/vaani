@@ -1,65 +1,26 @@
 .vaani-toggle {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--control-height);
   cursor: pointer;
 }
 
-.vaani-toggle:has(.vaani-toggle__input:disabled) {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-/* The real checkbox stays in the layout (for click/focus targeting and screen readers) but is
-   visually replaced by the track/thumb pair drawn from its `:checked` state. */
 .vaani-toggle__input {
   position: absolute;
   opacity: 0;
-  width: 36px;
-  height: 20px;
-  margin: 0;
-  cursor: inherit;
-}
-
-.vaani-toggle__track {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  flex: none;
-  margin-top: 2px;
-  border-radius: 999px;
-  background: var(--color-border);
-  transition: background-color 120ms ease;
-}
-
-.vaani-toggle__thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--color-surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 120ms ease;
-}
-
-.vaani-toggle__input:checked ~ .vaani-toggle__track {
-  background: var(--color-accent);
-}
-
-.vaani-toggle__input:checked ~ .vaani-toggle__track .vaani-toggle__thumb {
-  transform: translateX(16px);
-}
-
-.vaani-toggle__input:focus-visible ~ .vaani-toggle__track {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  width: 1px;
+  height: 1px;
 }
 
 .vaani-toggle__text {
+  order: 0;
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .vaani-toggle__label {
@@ -70,4 +31,43 @@
 .vaani-toggle__hint {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
+}
+
+.vaani-toggle__track {
+  order: 1;
+  flex: none;
+  width: 52px;
+  height: 30px;
+  padding: 3px;
+  border-radius: 15px;
+  background: var(--color-border-strong);
+  display: flex;
+  transition: background-color 150ms ease;
+}
+
+.vaani-toggle__thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 150ms ease;
+}
+
+.vaani-toggle__input:checked + .vaani-toggle__track {
+  background: var(--color-accent);
+}
+
+.vaani-toggle__input:checked + .vaani-toggle__track .vaani-toggle__thumb {
+  transform: translateX(22px);
+}
+
+.vaani-toggle__input:focus-visible + .vaani-toggle__track {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.vaani-toggle:has(.vaani-toggle__input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
 }

@@ -1,55 +1,62 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Card } from "../components/Card";
 import { StatusPill } from "../components/StatusPill";
 import { Button } from "../components/Button";
 import { Toggle } from "../components/Toggle";
-import { Field } from "../components/Field";
+import { Keycaps } from "../components/Keycaps";
+import { Segmented } from "../components/Segmented";
+import { Icon } from "../components/Icon";
 import { VaaniEventsClient } from "../api/events";
 import type { VaaniApiClient } from "../api/client";
-import type { EngineStatus, HistoryEntry, SessionInfo, Settings } from "../api/types";
+import type { EngineState, EngineStatus, HistoryEntry, SessionInfo, Settings } from "../api/types";
+import { LANGUAGE_NAMES, PATH_LABELS, appName, formatWhen } from "./format";
 import "./Home.css";
 
 const STATUS_POLL_MS = 3_000;
-const DEFAULT_HOTKEY_REMINDER = "Hold Ctrl+Win to dictate, Right Alt for commands";
+const DEFAULT_HOTKEY = "ctrl+win";
+const DEFAULT_COMMAND_HOTKEY = "right_alt";
 // Rough normalization for the mic-level meter: `mic_level` is a peak int16 frame RMS (docs/API.md
 // section 8), unbounded in practice but rarely above a few thousand for normal speaking volume.
 const MIC_LEVEL_SCALE = 4_000;
 
-const LANGUAGE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "", label: "Auto-detect" },
+type LanguageValue = "auto" | "en" | "hi" | "gu" | "roman";
+
+const LANGUAGE_OPTIONS: Array<{ value: LanguageValue; label: string }> = [
+  { value: "auto", label: "Auto" },
   { value: "en", label: "English" },
-  { value: "hi", label: "Hindi" },
-  { value: "gu", label: "Gujarati" },
+  { value: "hi", label: "हिन्दी" },
+  { value: "gu", label: "ગુજરાતી" },
+  // Hindi/Gujarati typed in English letters, e.g. "kem cho, kaisa chal raha hai?"
+  { value: "roman", label: "Hinglish" },
 ];
 
-const PATH_LABELS: Record<HistoryEntry["path"], string> = {
-  llm: "LLM",
-  rules: "Rules",
-  verbatim: "Verbatim",
-  none: "None",
+const HEADLINES: Record<EngineState, string> = {
+  stopped: "Not running",
+  starting: "Starting up",
+  idle: "Ready when you are",
+  dictating: "Listening",
+  processing: "Writing it down",
+  paused: "Paused",
+  error: "Needs attention",
 };
 
-function hotkeyReminder(settings: Settings | null): string {
-  if (!settings) {
-    return DEFAULT_HOTKEY_REMINDER;
-  }
-  return `Hold ${settings.hotkey} to dictate, ${settings.command_hotkey} for commands`;
-}
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" }).format(date);
-}
+const STATUS_LINES: Record<EngineState, string> = {
+  stopped: "The dictation engine is not running.",
+  starting: "Loading the speech model. This takes a few seconds.",
+  idle: "Listening for your hotkey",
+  dictating: "Speak now, then release the keys.",
+  processing: "Turning your speech into text.",
+  paused: "The hotkey does nothing until you resume.",
+  error: "The dictation engine stopped with an error.",
+};
 
 export interface HomeProps {
   apiClient: VaaniApiClient;
   session: SessionInfo;
+  onOpenHistory?: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function Home({ apiClient, session }: HomeProps) {
+export function Home({ apiClient, session, onOpenHistory, onOpenSettings }: HomeProps) {
   const [status, setStatus] = useState<EngineStatus | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -99,10 +106,10 @@ export function Home({ apiClient, session }: HomeProps) {
     [],
   );
 
-  async function handleLanguageChange(value: string) {
+  async function handleLanguageChange(value: LanguageValue) {
     setActionError(null);
     try {
-      const res = await apiClient.patchSettings({ language: value || null });
+      const res = await apiClient.patchSettings({ language: value === "auto" ? null : value });
       setSettings(res.settings);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "failed to change language");
@@ -115,7 +122,7 @@ export function Home({ apiClient, session }: HomeProps) {
       const res = await apiClient.patchSettings({ llm_enabled: enabled });
       setSettings(res.settings);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "failed to change LLM setting");
+      setActionError(err instanceof Error ? err.message : "failed to change AI clean-up");
     }
   }
 
@@ -139,14 +146,35 @@ export function Home({ apiClient, session }: HomeProps) {
     copiedTimer.current = setTimeout(() => setCopiedId(null), 1_500);
   }
 
-  const engineState = status?.state ?? "stopped";
+  const engineState: EngineState = status?.state ?? "stopped";
   const micLevelPercent = Math.max(0, Math.min(100, (micLevel / MIC_LEVEL_SCALE) * 100));
+  const language: LanguageValue = (settings?.language as LanguageValue | null) ?? "auto";
+  const llmUnavailable = Boolean(settings?.llm_enabled && status && !status.llm_available);
+  const live = engineState === "idle" || engineState === "dictating" || engineState === "processing";
 
   return (
-    <div className="vaani-home">
-      <Card title="Dictation">
-        <div className="vaani-home__status-row">
+    <div className="vaani-page vaani-home">
+      <header className="vaani-page__header">
+        <div>
           <StatusPill state={engineState} />
+          <h1 className="vaani-page__title vaani-home__headline">{HEADLINES[engineState]}</h1>
+        </div>
+        {(live || engineState === "paused") && (
+          <Button variant="secondary" className="vaani-home__pause" onClick={() => void handlePauseResume()}>
+            {engineState === "paused" ? "Resume" : "Pause"}
+          </Button>
+        )}
+      </header>
+
+      <section className="vaani-home__hero" aria-label="Dictation">
+        <div className="vaani-home__mic" data-state={engineState} data-live={live || undefined}>
+          {engineState === "dictating" && <span className="vaani-home__mic-ring" aria-hidden="true" />}
+          <span className="vaani-home__mic-core">
+            <Icon name="mic" size={36} />
+          </span>
+        </div>
+        <div className="vaani-home__hero-body">
+          <p className="vaani-home__status-line">{STATUS_LINES[engineState]}</p>
           {engineState === "dictating" && (
             <div
               className="vaani-home__mic-meter"
@@ -159,58 +187,111 @@ export function Home({ apiClient, session }: HomeProps) {
               <div className="vaani-home__mic-meter-fill" style={{ width: `${micLevelPercent}%` }} />
             </div>
           )}
+          <div className="vaani-home__shortcuts">
+            <span className="vaani-home__shortcut">
+              <Keycaps chord={settings?.hotkey ?? DEFAULT_HOTKEY} />
+              <span>hold to dictate</span>
+            </span>
+            {settings?.commands_enabled !== false && (
+              <span className="vaani-home__shortcut">
+                <Keycaps chord={settings?.command_hotkey ?? DEFAULT_COMMAND_HOTKEY} />
+                <span>edit selected text</span>
+              </span>
+            )}
+          </div>
+          <div className="vaani-home__controls">
+            <Segmented
+              label="Language"
+              value={language}
+              options={LANGUAGE_OPTIONS}
+              onChange={(value) => void handleLanguageChange(value)}
+            />
+            <div className="vaani-home__ai-toggle">
+              <Toggle
+                label="AI clean-up"
+                checked={settings?.llm_enabled ?? false}
+                onChange={(v) => void handleLlmToggle(v)}
+              />
+            </div>
+          </div>
         </div>
-        <p className="vaani-home__hotkey-reminder">{hotkeyReminder(settings)}</p>
-        <div className="vaani-home__controls">
-          <Field label="Language" htmlFor="home-language">
-            <select
-              id="home-language"
-              value={settings?.language ?? ""}
-              onChange={(event) => void handleLanguageChange(event.target.value)}
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Toggle
-            label="LLM clean-up"
-            checked={settings?.llm_enabled ?? false}
-            onChange={(v) => void handleLlmToggle(v)}
-          />
-          <Button variant="secondary" onClick={() => void handlePauseResume()}>
-            {engineState === "paused" ? "Resume" : "Pause"}
-          </Button>
-        </div>
-        {actionError && (
-          <p className="vaani-home__error" role="alert">
-            {actionError}
-          </p>
-        )}
-      </Card>
+      </section>
 
-      <Card title="Recent dictations">
+      {actionError && (
+        <p className="vaani-page__error" role="alert">
+          {actionError}
+        </p>
+      )}
+
+      {engineState === "error" && status?.last_error && (
+        <section className="vaani-home__notice vaani-home__notice--error" role="alert">
+          <Icon name="info" size={20} />
+          <p>
+            <strong>Vaani stopped.</strong> {status.last_error}
+          </p>
+        </section>
+      )}
+
+      {llmUnavailable && (
+        <section className="vaani-home__notice" aria-label="AI clean-up status">
+          <Icon name="sparkle" size={20} />
+          <p>
+            <strong>AI clean-up is not running on this PC.</strong> Ollama is not reachable, or its test
+            reply was too slow, so Vaani uses quick rule-based clean-up instead.
+          </p>
+          {onOpenSettings && (
+            <button type="button" className="vaani-home__notice-link" onClick={onOpenSettings}>
+              Adjust in Settings
+            </button>
+          )}
+        </section>
+      )}
+
+      <section className="vaani-home__recent" aria-labelledby="home-recent-title">
+        <div className="vaani-home__recent-header">
+          <h2 id="home-recent-title" className="vaani-home__recent-title">
+            Recent
+          </h2>
+          {onOpenHistory && (
+            <button type="button" className="vaani-home__see-all" onClick={onOpenHistory}>
+              See all history
+            </button>
+          )}
+        </div>
         {history.length === 0 ? (
-          <p className="vaani-home__empty">No dictations yet.</p>
+          <p className="vaani-home__empty">
+            Nothing yet. Hold <Keycaps chord={settings?.hotkey ?? DEFAULT_HOTKEY} /> in any app and say a
+            sentence.
+          </p>
         ) : (
           <ul className="vaani-home__history-list">
             {history.map((entry) => (
               <li key={entry.id} className="vaani-home__history-item">
-                <div className="vaani-home__history-meta">
-                  <span className="vaani-home__history-time">{formatTimestamp(entry.created_at)}</span>
-                  <span className="vaani-home__history-path">{PATH_LABELS[entry.path]}</span>
+                <div className="vaani-home__history-body">
+                  <p className="vaani-home__history-text">{entry.final_text}</p>
+                  <div className="vaani-home__history-meta">
+                    {entry.app && <span>{appName(entry.app)}</span>}
+                    <span>{LANGUAGE_NAMES[entry.language] ?? entry.language}</span>
+                    <span>{formatWhen(entry.created_at)}</span>
+                    <span className={entry.path === "llm" ? "vaani-chip vaani-chip--accent" : "vaani-chip"}>
+                      {PATH_LABELS[entry.path]}
+                    </span>
+                  </div>
                 </div>
-                <p className="vaani-home__history-text">{entry.final_text}</p>
-                <Button variant="secondary" onClick={() => void handleCopy(entry)}>
-                  {copiedId === entry.id ? "Copied" : "Copy"}
-                </Button>
+                <button
+                  type="button"
+                  className="vaani-icon-button"
+                  aria-label={copiedId === entry.id ? "Copied" : "Copy"}
+                  title={copiedId === entry.id ? "Copied" : "Copy text"}
+                  onClick={() => void handleCopy(entry)}
+                >
+                  <Icon name={copiedId === entry.id ? "sparkle" : "copy"} />
+                </button>
               </li>
             ))}
           </ul>
         )}
-      </Card>
+      </section>
     </div>
   );
 }

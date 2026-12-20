@@ -1,69 +1,120 @@
-.vaani-history {
+.vaani-history__toolbar,
+.vaani-dictionary__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.vaani-history__toolbar input,
+.vaani-dictionary__filters input {
+  flex: 1 1 280px;
+  border-radius: 12px;
+}
+
+.vaani-history__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vaani-filter-chip {
+  min-height: 40px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 20px;
+  cursor: pointer;
+}
+
+.vaani-filter-chip[aria-pressed="true"] {
+  background: var(--color-text);
+  border-color: var(--color-text);
+  color: var(--color-bg);
+  font-weight: 600;
+}
+
+.vaani-history__group {
   display: flex;
   flex-direction: column;
-  max-width: 640px;
+  gap: 10px;
 }
 
-.vaani-history__toolbar {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.vaani-history__toolbar .vaani-field {
-  margin-bottom: 0;
-  flex: 1;
-  min-width: 200px;
-}
-
-.vaani-history__error {
-  color: var(--color-status-error);
+.vaani-history__day {
+  margin-top: 8px;
   font-size: var(--font-size-sm);
-  margin: 0;
-}
-
-.vaani-history__empty {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--color-text-muted);
-  margin: 0;
 }
 
 .vaani-history__list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  border-radius: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
 }
 
 .vaani-history__item {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--color-border);
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 20px;
 }
 
-.vaani-history__item:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
+.vaani-history__item + .vaani-history__item {
+  border-top: 1px solid var(--color-divider);
 }
 
-.vaani-history__meta {
-  display: flex;
-  justify-content: space-between;
+.vaani-history__time {
+  flex: none;
+  width: 72px;
+  padding-top: 2px;
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
 
+.vaani-history__body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .vaani-history__text {
-  margin: 0;
-  color: var(--color-text);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.vaani-history__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .vaani-history__actions {
   display: flex;
-  gap: var(--space-2);
+  gap: 6px;
+}
+
+.vaani-history__empty,
+.vaani-dictionary__empty {
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+
+.vaani-history__footnote {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
 }

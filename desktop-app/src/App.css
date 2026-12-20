@@ -1,31 +1,46 @@
 .vaani-app {
   max-width: 480px;
   margin: 0 auto;
-  padding: var(--space-5) var(--space-4);
+  padding: var(--space-6) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.vaani-app__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .vaani-app__title {
-  font-size: var(--font-size-xl);
+  font-size: 24px;
   font-weight: 700;
-  margin: 0 0 var(--space-4) 0;
-  color: var(--color-text);
+  letter-spacing: -0.01em;
+}
+
+.vaani-app__connecting {
+  color: var(--color-text-muted);
+}
+
+.vaani-app code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--color-subtle);
 }
 
 .vaani-connect-form {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: var(--space-2) var(--space-3);
+  gap: 12px 16px;
   align-items: center;
 }
 
-.vaani-connect-form input {
-  font-family: inherit;
-  font-size: var(--font-size-md);
-  color: var(--color-text);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
+.vaani-connect-form label {
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .vaani-connect-form button {
@@ -39,18 +54,28 @@
 }
 
 .vaani-shell__nav {
-  width: 180px;
+  width: 232px;
   flex: none;
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-4) var(--space-3);
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+  overflow-y: auto;
+}
+
+.vaani-shell__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px var(--space-4);
 }
 
 .vaani-shell__title {
-  font-size: var(--font-size-lg);
+  font-size: 19px;
   font-weight: 700;
-  margin: 0 0 var(--space-4) 0;
-  color: var(--color-text);
+  letter-spacing: -0.01em;
 }
 
 .vaani-shell__nav-list {
@@ -59,34 +84,180 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 4px;
+}
+
+.vaani-shell__nav-item--secondary {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-divider);
 }
 
 .vaani-shell__nav-button {
   width: 100%;
-  text-align: left;
-  font-family: inherit;
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  font: inherit;
   font-size: var(--font-size-md);
-  color: var(--color-text);
+  text-align: left;
+  color: var(--color-text-secondary);
   background: transparent;
   border: none;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .vaani-shell__nav-button:hover {
-  background: var(--color-bg);
+  background: var(--color-subtle);
+  color: var(--color-text);
 }
 
 .vaani-shell__nav-button[aria-current="page"] {
-  background: var(--color-accent);
-  color: var(--color-accent-contrast);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-on-soft);
   font-weight: 600;
+}
+
+.vaani-shell__privacy {
+  margin-top: auto;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-subtle);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vaani-shell__privacy-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.vaani-shell__privacy-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1e9e6a;
 }
 
 .vaani-shell__content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: var(--space-5) var(--space-4);
+  padding: 40px 48px;
+}
+
+.vaani-shell__content > * {
+  max-width: 880px;
+}
+
+/* Shared page header used by every screen. */
+.vaani-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.vaani-page__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.vaani-page__title {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.vaani-page__lede {
+  margin-top: 6px;
+  color: var(--color-text-secondary);
+}
+
+.vaani-page__error {
+  color: var(--color-danger);
+  font-size: 14px;
+}
+
+.vaani-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: var(--font-size-xs);
+  background: var(--color-subtle);
+  color: var(--color-text-secondary);
+}
+
+.vaani-chip--accent {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-on-soft);
+}
+
+.vaani-icon-button {
+  flex: none;
+  width: var(--control-height);
+  height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.vaani-icon-button:hover {
+  background: var(--color-subtle);
+  color: var(--color-text);
+}
+
+.vaani-icon-button--plain {
+  border-color: transparent;
+  background: transparent;
+}
+
+@media (max-width: 720px) {
+  .vaani-shell {
+    flex-direction: column;
+  }
+  .vaani-shell__nav {
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .vaani-shell__privacy {
+    display: none;
+  }
+  .vaani-shell__brand {
+    padding-bottom: var(--space-2);
+  }
+  .vaani-shell__nav-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .vaani-shell__nav-item--secondary {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .vaani-shell__nav-button {
+    width: auto;
+  }
+  .vaani-shell__content {
+    padding: var(--space-4);
+  }
 }

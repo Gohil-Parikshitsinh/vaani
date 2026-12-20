@@ -107,12 +107,37 @@ export function Overlay({ windowControls }: OverlayProps = {}) {
 
   return (
     <div className={`vaani-overlay vaani-overlay--${phase}`} role="status" aria-live="polite">
-      {phase === "listening" && <span className="vaani-overlay__label">Listening...</span>}
-      {phase === "processing" && <span className="vaani-overlay__label">Processing...</span>}
+      {phase === "listening" && (
+        <>
+          <span className="vaani-overlay__badge" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round">
+              <path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z" />
+              <path d="M5 11a7 7 0 0 0 14 0" />
+            </svg>
+          </span>
+          <span className="vaani-overlay__bars" aria-hidden="true">
+            {[10, 16, 20, 14, 18, 12, 8].map((h, i) => (
+              <span key={i} style={{ height: h, animationDelay: `${i * 90}ms` }} />
+            ))}
+          </span>
+          <span className="vaani-overlay__label">Listening...</span>
+        </>
+      )}
+      {phase === "processing" && (
+        <>
+          <span className="vaani-overlay__spinner" aria-hidden="true" />
+          <span className="vaani-overlay__label">Writing it down...</span>
+        </>
+      )}
       {phase === "error" && (
-        <span className="vaani-overlay__label vaani-overlay__label--error">
-          {errorMessage ?? "Something went wrong"}
-        </span>
+        <>
+          <span className="vaani-overlay__badge vaani-overlay__badge--error" aria-hidden="true">
+            !
+          </span>
+          <span className="vaani-overlay__label vaani-overlay__label--error">
+            {errorMessage ?? "Something went wrong"}
+          </span>
+        </>
       )}
     </div>
   );

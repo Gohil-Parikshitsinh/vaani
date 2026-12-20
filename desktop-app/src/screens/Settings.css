@@ -1,59 +1,188 @@
-.vaani-settings {
+.vaani-settings__restart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-on-soft);
+}
+
+.vaani-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.vaani-settings__row-text {
   display: flex;
   flex-direction: column;
-  max-width: 560px;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 260px;
 }
 
-.vaani-settings__restart-banner {
-  border-color: var(--color-status-processing);
+.vaani-settings__row-title {
+  font-size: var(--font-size-md);
+  font-weight: 500;
 }
 
-.vaani-settings__hint {
+.vaani-settings__row-hint {
+  font-size: var(--font-size-sm);
   color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  margin: 0;
 }
 
-.vaani-settings__error {
-  color: var(--color-status-error);
-  font-size: var(--font-size-sm);
-  margin: 0;
+.vaani-settings__row-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vaani-settings__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vaani-settings__model-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vaani-settings__model-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: var(--control-height);
+  padding: 14px;
+  text-align: left;
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.vaani-settings__model-card:hover {
+  border-color: var(--color-border-strong);
+}
+
+.vaani-settings__model-card[aria-checked="true"] {
+  background: var(--color-accent-soft);
+  border: 2px solid var(--color-accent);
+  padding: 13px;
+}
+
+.vaani-settings__model-name {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
+.vaani-settings__model-note {
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  color: var(--color-text-muted);
+}
+
+.vaani-settings__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .vaani-settings__test-speed {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.vaani-settings__test-speed .vaani-button {
+  color: var(--color-accent-on-soft);
+  border-color: var(--color-accent);
 }
 
 .vaani-settings__test-speed-result {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+
+.vaani-settings__advanced summary {
+  min-height: 32px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vaani-settings__advanced[open] summary {
+  margin-bottom: 10px;
 }
 
 .vaani-settings__tone-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
 .vaani-settings__tone-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.vaani-settings__tone-row + .vaani-settings__tone-row {
+  border-top: 1px solid var(--color-divider);
+}
+
+.vaani-settings__tone-app {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vaani-settings__tone-chip {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--color-subtle);
+  color: var(--color-text-secondary);
+}
+
+.vaani-settings__tone-chip[data-tone="formal"] {
+  background: #e8eefb;
+  color: #23408e;
+}
+
+.vaani-settings__tone-chip[data-tone="casual"] {
+  background: #fdeedc;
+  color: #7a4100;
 }
 
 .vaani-settings__tone-add {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto;
+  gap: 12px;
+  align-items: end;
 }
 
-.vaani-settings__tone-add .vaani-field {
-  margin-bottom: 0;
+.vaani-settings__error {
+  width: 100%;
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+}
+
+@media (max-width: 720px) {
+  .vaani-settings__model-cards,
+  .vaani-settings__grid,
+  .vaani-settings__tone-add {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

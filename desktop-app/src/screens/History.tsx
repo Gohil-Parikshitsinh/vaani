@@ -1,27 +1,22 @@
 import { useEffect, useState } from "react";
-import { Card } from "../components/Card";
 import { Button } from "../components/Button";
-import { Field } from "../components/Field";
+import { Icon } from "../components/Icon";
+import { LANGUAGE_NAMES, PATH_LABELS, appName, dayLabel, formatTime } from "./format";
 import type { VaaniApiClient } from "../api/client";
-import type { CleanupPath, HistoryEntry } from "../api/types";
+import type { HistoryEntry } from "../api/types";
 import "./History.css";
-
-const PATH_LABELS: Record<CleanupPath, string> = {
-  llm: "LLM",
-  rules: "Rules",
-  verbatim: "Verbatim",
-  none: "None",
-};
 
 const HISTORY_LIMIT = 100;
 
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
+type LanguageFilter = "" | "en" | "hi" | "gu" | "roman";
+
+const LANGUAGE_FILTERS: Array<{ value: LanguageFilter; label: string }> = [
+  { value: "", label: "All" },
+  { value: "en", label: "English" },
+  { value: "hi", label: "हिन्दी" },
+  { value: "gu", label: "ગુજરાતી" },
+  { value: "roman", label: "Hinglish" },
+];
 
 export interface HistoryProps {
   apiClient: VaaniApiClient;
@@ -32,6 +27,7 @@ export function History({ apiClient }: HistoryProps) {
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [languageFilter, setLanguageFilter] = useState<LanguageFilter>("");
 
   function load(searchQuery: string) {
     apiClient
@@ -76,54 +72,108 @@ export function History({ apiClient }: HistoryProps) {
     setTimeout(() => setCopiedId((current) => (current === entry.id ? null : current)), 1_500);
   }
 
+  const visible = languageFilter ? entries.filter((e) => e.language === languageFilter) : entries;
+  const groups: Array<{ day: string; items: HistoryEntry[] }> = [];
+  for (const entry of visible) {
+    const day = dayLabel(entry.created_at);
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) {
+      last.items.push(entry);
+    } else {
+      groups.push({ day, items: [entry] });
+    }
+  }
+
   return (
-    <div className="vaani-history">
-      <Card title="History">
-        <div className="vaani-history__toolbar">
-          <Field label="Search" htmlFor="history-search">
-            <input
-              id="history-search"
-              type="text"
-              placeholder="Search dictations..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </Field>
-          <Button variant="danger" onClick={() => void handleClearAll()}>
-            Clear all
-          </Button>
+    <div className="vaani-page vaani-history">
+      <header className="vaani-page__header">
+        <h1 className="vaani-page__title">History</h1>
+        <Button variant="danger" onClick={() => void handleClearAll()} disabled={entries.length === 0}>
+          Clear all
+        </Button>
+      </header>
+
+      <div className="vaani-history__toolbar">
+        <label htmlFor="history-search" className="visually-hidden">
+          Search
+        </label>
+        <input
+          id="history-search"
+          type="search"
+          placeholder="Search what you said"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="vaani-history__filters" role="group" aria-label="Language">
+          {LANGUAGE_FILTERS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              className="vaani-filter-chip"
+              aria-pressed={languageFilter === f.value}
+              onClick={() => setLanguageFilter(f.value)}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
+      </div>
 
-        {error && (
-          <p className="vaani-history__error" role="alert">
-            {error}
-          </p>
-        )}
+      {error && (
+        <p className="vaani-page__error" role="alert">
+          {error}
+        </p>
+      )}
 
-        {entries.length === 0 ? (
-          <p className="vaani-history__empty">No history entries.</p>
-        ) : (
-          <ul className="vaani-history__list">
-            {entries.map((entry) => (
-              <li key={entry.id} className="vaani-history__item">
-                <div className="vaani-history__meta">
-                  <span>{formatTimestamp(entry.created_at)}</span>
-                  <span>{PATH_LABELS[entry.path]}</span>
-                </div>
-                <p className="vaani-history__text">{entry.final_text}</p>
-                <div className="vaani-history__actions">
-                  <Button variant="secondary" onClick={() => void handleCopy(entry)}>
-                    {copiedId === entry.id ? "Copied" : "Copy"}
-                  </Button>
-                  <Button variant="danger" onClick={() => void handleDelete(entry.id)}>
-                    Delete
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      {visible.length === 0 ? (
+        <p className="vaani-history__empty">
+          {entries.length === 0 ? "No history entries." : "Nothing matches this filter."}
+        </p>
+      ) : (
+        groups.map((group) => (
+          <section key={group.day} className="vaani-history__group" aria-label={group.day}>
+            <h2 className="vaani-history__day">{group.day}</h2>
+            <ul className="vaani-history__list">
+              {group.items.map((entry) => (
+                <li key={entry.id} className="vaani-history__item">
+                  <span className="vaani-history__time">{formatTime(entry.created_at)}</span>
+                  <div className="vaani-history__body">
+                    <p className="vaani-history__text">{entry.final_text}</p>
+                    <div className="vaani-history__meta">
+                      {entry.app && <span className="vaani-chip">{appName(entry.app)}</span>}
+                      <span className="vaani-chip">{LANGUAGE_NAMES[entry.language] ?? entry.language}</span>
+                      <span className={entry.path === "llm" ? "vaani-chip vaani-chip--accent" : "vaani-chip"}>
+                        {PATH_LABELS[entry.path]}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="vaani-history__actions">
+                    <button
+                      type="button"
+                      className="vaani-icon-button"
+                      aria-label={copiedId === entry.id ? "Copied" : "Copy"}
+                      title="Copy text"
+                      onClick={() => void handleCopy(entry)}
+                    >
+                      <Icon name={copiedId === entry.id ? "sparkle" : "copy"} />
+                    </button>
+                    <button
+                      type="button"
+                      className="vaani-icon-button"
+                      aria-label="Delete"
+                      title="Delete"
+                      onClick={() => void handleDelete(entry.id)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
+      )}
+      <p className="vaani-history__footnote">History stays on this PC. Turn it off in Settings.</p>
     </div>
   );
 }

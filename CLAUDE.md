@@ -36,7 +36,8 @@ tests/: test_intent.py, test_chat.py, test_dictation_contracts.py, test_dictatio
 vaani/desktop/: interfaces.py (HotkeyListener, TextInjector, ForegroundAppProvider, AudioSource Protocols;
   HotkeyEvent, InjectMethod, AppInfo, InjectResult; DesktopError/HotkeyError/InjectError/AudioError),
   settings.py (DesktopSettings), win32.py (shared INPUT/KEYBDINPUT ctypes structs, used by hotkey.py and
-  inject.py), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener, MultiChordHotkeyRouter --
+  inject.py), single_instance.py (InstanceLock -- Win32 named mutex, one dictation engine per
+  session, AnotherInstanceError), hotkey.py (parse_chord, ChordStateMachine, WindowsHotkeyListener, MultiChordHotkeyRouter --
   "dictate" + "command" chords), inject.py (utf16_units, plan_injection, build_key_events, chunk,
   WindowsInjector), window.py (exe_from_path, resolve_uwp, app_profile, WindowsForegroundApp), audio.py
   (FrameAssembler, StreamResampler, PrerollGate, resolve_device, MicrophoneSource), selection.py
@@ -48,7 +49,8 @@ vaani/commands/: __init__.py, interpret.py (Command, CommandKind, interpret -- r
   instruction classifier, Phase 3B), transform.py (CommandTransformer, TransformResult -- LLM-only, no
   rule-based fallback, Phase 3B). Pure: no Windows/hotkey/audio/onnxruntime/faster_whisper imports.
 tests/: ... test_desktop_contracts.py, test_desktop_hotkey.py, test_desktop_inject.py, test_desktop_window.py,
-  test_desktop_audio.py, test_desktop_app.py, test_desktop_selection.py, test_commands_interpret.py,
+  test_desktop_audio.py, test_desktop_app.py, test_desktop_selection.py, test_desktop_single_instance.py,
+  test_commands_interpret.py,
   test_commands_transform.py, desktop_fakes.py, live_hotkey.py, live_inject.py, live_window.py, live_audio.py,
   live_selection.py, live_commands.py (owner-run live checks for the desktop layer and voice commands)
 diagnose.py (mic + wake score check)   docs/ (target design, docs/prompts/ parallel-agent build prompts)
@@ -184,6 +186,7 @@ reasoning) and one packaging-safety gap (`.gitignore` not protecting the committ
 placeholder from an accidental overwrite-and-commit); see `docs/OVERNIGHT_LOG.md`'s Phase 7 sections and
 `docs/DECISIONS.md`'s matching P7 entries for the full history, including robustness gaps found and
 deliberately left unfixed (named, not silently dropped).
+Desktop app UI redesigned (2026-12-20) to the owner-approved "Vaani desktop app redesign" canvas: warm neutral theme with one teal accent, keycap shortcuts, language segmented control, AI clean-up notice, day-grouped history, friendly app names; shared helpers in desktop-app/src/screens/format.ts and src/components/{Icon,Keycaps,keys,Segmented}. Checked in a real browser against `python -m vaani serve --no-engine`; the Tauri window itself is not yet re-checked on Windows.
 The overnight autonomous run (branch `overnight`) is now complete: all 7 phases built, reviewed, and
 CI-green. See `docs/MORNING.md` for the owner's hand-off (what to check first, in what order, and how to
 merge `overnight` into `dev` once satisfied). Remaining live checks (not urgent, all pre-existing from

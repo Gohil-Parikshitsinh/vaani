@@ -18,6 +18,7 @@ import dataclasses
 import queue
 import threading
 import time
+import zlib
 from typing import Callable
 
 from vaani.dictation.cleaner import detect_script
@@ -46,6 +47,44 @@ _PHANTOM_PHRASES: frozenset[str] = frozenset(
     }
 )
 
+# Whisper copies the style of its prompt. With no prompt, or with only the user's own earlier
+# unpunctuated words as context, it tends to write long runs with no commas or full stops. A short,
+# properly punctuated sentence in the language being spoken, at the start of the prompt, steers it
+# back to normal punctuation. Only used once the language is known (fixed, locked, or the last
+# utterance's): an English seed in front of Hindi speech can push Whisper into romanised Hindi.
+# Neutral wording that is unlikely to be dictated for real; a segment that merely echoes it back
+# is dropped as "prompt_echo".
+_PUNCTUATION_SEEDS: dict[str, str] = {
+    "en": "Hello, this is a short note. Is everything clear? Yes, thanks.",
+    "hi": "नमस्ते, यह एक छोटा नोट है। क्या सब ठीक है? हाँ, धन्यवाद।",
+    "gu": "નમસ્તે, આ એક નાની નોંધ છે. શું બધું બરાબર છે? હા, આભાર.",
+    # Hindi/Gujarati in English letters (Hinglish/Gujlish), for the "roman" language mode.
+    "roman": "kem cho, majama? haa, badhu saru che. kaisa hai bhai, sab theek hai? Good morning.",
+}
+
+# Vaani language -> the language Whisper is told to decode in. "roman" decodes as English so the
+# output stays in Latin letters; the seed above supplies the romanised Hindi/Gujarati style.
+_WHISPER_LANGUAGE = {"roman": "en"}
+
+
+def _too_repetitive(text: str) -> bool:
+    data = text.strip().encode("utf-8")
+    if len(data) < _COMPRESSION_MIN_CHARS:
+        return False
+    return len(data) / len(zlib.compress(data)) > _COMPRESSION_RATIO_MAX
+
+
+def _is_seed_echo(text: str) -> bool:
+    normalized = _normalize_for_phantom_match(text)
+    if not normalized:
+        return False
+    for seed in _PUNCTUATION_SEEDS.values():
+        seed_norm = _normalize_for_phantom_match(seed)
+        if normalized == seed_norm or (len(normalized.split()) >= 4 and normalized in seed_norm):
+            return True
+    return False
+
+
 # Whisper language code -> Vaani language code. Whisper frequently mislabels Hindi as
 # Urdu (the two are nearly identical spoken, and the acoustic model doesn't see script).
 _LANGUAGE_ALIASES = {"ur": "hi"}
@@ -54,7 +93,12 @@ _SUPPORTED_LANGUAGES = frozenset({"en", "hi", "gu"})
 # script of the text it actually produced.
 _SCRIPT_TO_LANGUAGE = {"devanagari": "hi", "gujarati": "gu"}
 
-_LOOP_RUN_THRESHOLD = 5  # same token repeated this many times in a row -> collapse it
+_LOOP_RUN_THRESHOLD = 5
+# Whisper's own hallucination heuristic: text that compresses this well is a repeated phrase
+# ("I am the one who is the one who is ..."), which the single-token loop rule can't see.
+# Only applied to text long enough for the ratio to mean something.
+_COMPRESSION_RATIO_MAX = 2.4
+_COMPRESSION_MIN_CHARS = 60  # same token repeated this many times in a row -> collapse it
 
 _STOP = object()  # sentinel put on the queue to tell the worker thread to exit
 
@@ -156,6 +200,9 @@ class StreamingTranscriber:
         self._active = False
         self._language_fixed: str | None = None
         self._language_locked: str | None = None
+        # Kept across utterances (never reset in start()): only picks the punctuation seed's
+        # language in auto mode, never forces Whisper's language.
+        self._last_language: str | None = None
         self._accepted_texts: list[str] = []
         self._transcripts: list[Transcript] = []
         self._dropped: list[tuple[int, str]] = []
@@ -279,7 +326,9 @@ class StreamingTranscriber:
 
             start_t = self._clock()
             try:
-                raw = self._transcriber.transcribe(segment.audio, prompt=prompt, language=language)
+                raw = self._transcriber.transcribe(
+                    segment.audio, prompt=prompt, language=_WHISPER_LANGUAGE.get(language, language)
+                )
             except Exception as exc:  # transcriber misbehaved -- keep the worker alive
                 elapsed_ms = (self._clock() - start_t) * 1000.0
                 with self._cv:
@@ -299,6 +348,9 @@ class StreamingTranscriber:
                 self._previous_accepted_casefold = transcript.text.strip().casefold()
                 if self._language_fixed is None and self._language_locked is None:
                     self._language_locked = self._lock_language(transcript.language, transcript.text)
+                effective = self._effective_language_locked()
+                if effective is not None:
+                    self._last_language = effective
             else:
                 self._dropped.append((segment.id, reason or "unknown"))
             self._processed += 1
@@ -330,6 +382,12 @@ class StreamingTranscriber:
         if normalized in _PHANTOM_PHRASES and (segment.speech_prob < 0.7 or segment.duration_s < 1.5):
             return False, transcript, "phantom"
 
+        if _too_repetitive(transcript.text):
+            return False, transcript, "repetitive"
+
+        if _is_seed_echo(transcript.text):
+            return False, transcript, "prompt_echo"
+
         casefolded = transcript.text.strip().casefold()
         if previous_casefold is not None and casefolded == previous_casefold:
             return False, transcript, "repeat"
@@ -349,6 +407,11 @@ class StreamingTranscriber:
 
     def _build_prompt_locked(self) -> str | None:
         parts: list[str] = []
+        if self._config.punctuation_seed:
+            seed_language = self._effective_language_locked() or self._last_language
+            seed = _PUNCTUATION_SEEDS.get(seed_language or "")
+            if seed:
+                parts.append(seed)
         if self._prompt_terms is not None:
             terms = self._prompt_terms()
             if terms:

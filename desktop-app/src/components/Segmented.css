@@ -1,0 +1,32 @@
+.vaani-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--color-subtle);
+  align-self: flex-start;
+}
+
+.vaani-segmented__option {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.vaani-segmented__option[aria-checked="true"] {
+  background: var(--color-surface);
+  color: var(--color-accent-on-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.vaani-segmented__option:hover:not([aria-checked="true"]) {
+  color: var(--color-text);
+}

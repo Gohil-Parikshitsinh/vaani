@@ -10,7 +10,9 @@ import typing
 from vaani.dictation.types import FRAME_MS
 
 _PROFILES = {"neutral", "formal", "casual", "verbatim"}
-_LANGUAGES = {None, "en", "hi", "gu"}
+# "roman": Hindi/Gujarati (or mixed with English) typed in English letters, e.g.
+# "kem cho, kaisa chal raha hai?" -- Whisper decodes as English with a romanised-style seed.
+_LANGUAGES = {None, "en", "hi", "gu", "roman"}
 
 _TRUE = {"1", "true", "yes"}
 _FALSE = {"0", "false", "no"}
@@ -27,6 +29,7 @@ class DictationConfig:
     max_segment_s: float = 12.0
     language: str | None = None
     context_chars: int = 200
+    punctuation_seed: bool = True
     beam_size: int = 1
     llm_model: str = "llama3.2:3b"
     llm_timeout_s: float = 1.5

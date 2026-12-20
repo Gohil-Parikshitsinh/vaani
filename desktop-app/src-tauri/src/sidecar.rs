@@ -158,6 +158,70 @@ fn spawn_with_fallback(cmd: &SidecarCommand) -> std::io::Result<Child> {
     }
 }
 
+/// Makes Windows end the backend whenever this app's process ends, however it ends.
+///
+/// The graceful shutdown in `shutdown_child` only runs when the app closes normally. If the app
+/// is killed instead (Ctrl+C on `npm run tauri dev`, a rebuild restart, a crash, Task Manager),
+/// the Python backend used to keep running with its own Ctrl+Win hook, and the next launch's
+/// backend then typed every dictation a second time. Putting the child in a job object with
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and deliberately never closing our handle to that job,
+/// means Windows closes the handle when this process exits and terminates everything in the job.
+/// Processes the backend itself starts inherit the job, so they go too. Best effort: on failure
+/// (for example, an old Windows refusing nested jobs) it logs and carries on, and the backend's
+/// own single-instance guard still stops a duplicate from typing twice.
+#[cfg(windows)]
+fn kill_with_this_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    // One job for the app's whole life (restarted backends join the same job). Stored as usize
+    // because raw handles are not Send/Sync; it is never closed on purpose (see above).
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: plain Win32 calls with valid arguments; the struct is zero-initialised as the
+        // API expects, and only LimitFlags is set.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return 0;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return 0;
+            }
+            job as usize
+        }
+    });
+    if job == 0 {
+        eprintln!("vaani: could not create a job object; the backend may outlive the app");
+        return;
+    }
+    // SAFETY: `job` is a live job handle owned for the process lifetime; the child handle is
+    // valid while `child` is alive.
+    let ok = unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) };
+    if ok == 0 {
+        eprintln!(
+            "vaani: could not tie the backend to the app ({}); it may outlive the app",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn kill_with_this_app(_child: &Child) {}
+
 #[cfg(unix)]
 fn terminate_gracefully(child: &Child) -> std::io::Result<()> {
     // SAFETY: `libc::kill` with a valid pid and a standard signal number has no preconditions
@@ -366,7 +430,10 @@ fn supervisor_loop<R: Runtime>(
         set_state(&app, &state, SidecarState::Starting);
 
         let mut child = match spawn_with_fallback(&cmd) {
-            Ok(child) => child,
+            Ok(child) => {
+                kill_with_this_app(&child);
+                child
+            }
             Err(e) => {
                 eprintln!("vaani: failed to start backend sidecar ({cmd:?}): {e}");
                 if restarts.record_crash() {

@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { Card } from "../components/Card";
 import { Button } from "../components/Button";
-import { Field } from "../components/Field";
+import { Icon } from "../components/Icon";
 import { ApiError } from "../api/errors";
 import type { VaaniApiClient } from "../api/client";
 import "./Dictionary.css";
 
 const LANGUAGE_FILTERS: Array<{ value: string; label: string }> = [
-  { value: "", label: "All languages" },
+  { value: "", label: "Any language" },
   { value: "en", label: "English" },
   { value: "hi", label: "Hindi" },
   { value: "gu", label: "Gujarati" },
@@ -78,81 +77,104 @@ export function Dictionary({ apiClient }: DictionaryProps) {
   const visibleTerms = terms.filter((t) => t.toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <div className="vaani-dictionary">
-      <Card title="Dictionary">
-        <div className="vaani-dictionary__filters">
-          <Field label="Language" htmlFor="dictionary-language-filter">
-            <select
-              id="dictionary-language-filter"
-              value={languageFilter}
-              onChange={(e) => setLanguageFilter(e.target.value)}
-            >
-              {LANGUAGE_FILTERS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Search" htmlFor="dictionary-search">
-            <input
-              id="dictionary-search"
-              type="text"
-              placeholder="Filter terms..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </Field>
-        </div>
+    <div className="vaani-page vaani-dictionary">
+      <header>
+        <h1 className="vaani-page__title">Dictionary</h1>
+        <p className="vaani-page__lede">
+          Names and words Vaani should always spell your way. It also learns words you use often.
+        </p>
+      </header>
 
-        <div className="vaani-dictionary__add">
-          <Field label="New term" htmlFor="dictionary-new-term">
-            <input
-              id="dictionary-new-term"
-              type="text"
-              value={newTerm}
-              onChange={(e) => setNewTerm(e.target.value)}
-            />
-          </Field>
-          <Field label="Language (optional)" htmlFor="dictionary-new-term-language">
-            <select
-              id="dictionary-new-term-language"
-              value={newTermLanguage}
-              onChange={(e) => setNewTermLanguage(e.target.value)}
-            >
-              {LANGUAGE_FILTERS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Button variant="primary" onClick={() => void handleAdd()}>
-            Add
-          </Button>
-        </div>
+      <form
+        className="vaani-dictionary__add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAdd();
+        }}
+      >
+        <label htmlFor="dictionary-new-term" className="visually-hidden">
+          New term
+        </label>
+        <input
+          id="dictionary-new-term"
+          type="text"
+          placeholder="Add a name or word, e.g. Gandhidham"
+          value={newTerm}
+          onChange={(e) => setNewTerm(e.target.value)}
+        />
+        <label htmlFor="dictionary-new-term-language" className="visually-hidden">
+          Language (optional)
+        </label>
+        <select
+          id="dictionary-new-term-language"
+          value={newTermLanguage}
+          onChange={(e) => setNewTermLanguage(e.target.value)}
+        >
+          {LANGUAGE_FILTERS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <Button variant="primary" type="submit">
+          Add
+        </Button>
+      </form>
 
-        {error && (
-          <p className="vaani-dictionary__error" role="alert">
-            {error}
-          </p>
-        )}
+      <div className="vaani-dictionary__filters">
+        <label htmlFor="dictionary-search" className="visually-hidden">
+          Search
+        </label>
+        <input
+          id="dictionary-search"
+          type="search"
+          placeholder="Find a word"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <label htmlFor="dictionary-language-filter" className="visually-hidden">
+          Language
+        </label>
+        <select
+          id="dictionary-language-filter"
+          value={languageFilter}
+          onChange={(e) => setLanguageFilter(e.target.value)}
+        >
+          {LANGUAGE_FILTERS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.value ? opt.label : "All languages"}
+            </option>
+          ))}
+        </select>
+      </div>
 
-        {visibleTerms.length === 0 ? (
-          <p className="vaani-dictionary__empty">No terms found.</p>
-        ) : (
-          <ul className="vaani-dictionary__list">
-            {visibleTerms.map((term) => (
-              <li key={term} className="vaani-dictionary__row">
-                <span>{term}</span>
-                <Button variant="danger" onClick={() => void handleRemove(term)}>
-                  Remove
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      {error && (
+        <p className="vaani-page__error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {visibleTerms.length === 0 ? (
+        <p className="vaani-dictionary__empty">
+          {terms.length === 0 ? "No words yet. Add names you use often." : "No terms found."}
+        </p>
+      ) : (
+        <ul className="vaani-dictionary__list">
+          {visibleTerms.map((term) => (
+            <li key={term} className="vaani-dictionary__row">
+              <span className="vaani-dictionary__term">{term}</span>
+              <button
+                type="button"
+                className="vaani-icon-button vaani-icon-button--plain"
+                aria-label={`Remove ${term}`}
+                onClick={() => void handleRemove(term)}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

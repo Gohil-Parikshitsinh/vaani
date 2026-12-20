@@ -28,6 +28,15 @@ def friendly_message(exc: BaseException) -> str | None:
         if message is not None:
             return message
 
+    if type_name == "AnotherInstanceError":
+        # vaani.desktop.single_instance: a second dictation engine would type everything twice.
+        return (
+            "Another copy of Vaani is already running dictation on this PC, so this one did "
+            "not start (two would type every sentence twice). Close the other one first: a "
+            "terminal still running `python -m vaani serve` or `python -m vaani dictate`, or "
+            "another Vaani window. If none is visible, end the leftover python.exe in Task Manager."
+        )
+
     if type_name == "HotkeyError" and "setwindowshookexw failed" in lowered:
         # vaani.desktop.hotkey.WindowsHotkeyListener.start() raises this when
         # SetWindowsHookExW itself refuses to install the low-level keyboard hook.

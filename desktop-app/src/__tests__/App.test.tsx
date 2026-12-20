@@ -84,7 +84,7 @@ describe("App", () => {
     render(<App />);
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Idle"));
-    expect(screen.getByRole("heading", { name: "Dictation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ready when you are" })).toBeInTheDocument();
   });
 
   it("renders a connect form when no session can be discovered", async () => {
@@ -94,13 +94,46 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Connect to the backend" })).toBeInTheDocument();
   });
 
+  it("asks for the new token when the saved one is rejected (backend restarted)", async () => {
+    vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
+    const clear = vi.spyOn(sessionModule, "clearPastedSession").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: "unauthorized", detail: "missing or invalid bearer token" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Connect to the backend" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("The saved token no longer works");
+    expect(screen.getByLabelText("Port")).toHaveValue("8765");
+    expect(screen.getByLabelText("Token")).toHaveValue("");
+    expect(clear).toHaveBeenCalled();
+  });
+
+  it("keeps the session when the backend is merely unreachable", async () => {
+    vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
+    const clear = vi.spyOn(sessionModule, "clearPastedSession").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+    expect(clear).not.toHaveBeenCalled();
+  });
+
   it("navigates between screens via the sidebar", async () => {
     vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(SESSION);
     render(<App />);
     await screen.findByRole("status");
 
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(await screen.findByRole("heading", { name: "Hotkeys" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Shortcuts" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Dictionary" }));
     expect(await screen.findByRole("heading", { name: "Dictionary" })).toBeInTheDocument();
