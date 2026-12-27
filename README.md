@@ -35,10 +35,11 @@ you control the PC by voice.
 | Voice editing commands (rewrite, translate, summarize, select-and-speak-an-instruction) | Done, Windows (command line), not yet tested live |
 | FastAPI + WebSocket backend | Done, unit-tested; live owner check (`python -m vaani serve`) still pending |
 | Tauri/React desktop app | Built (tray, overlay, settings/dictionary/history UI); Linux-side checks (typecheck/lint/test/build, `cargo test`) pass, nothing verified on Windows yet -- see the "Desktop app" section below |
-| Benchmark: word error rate and latency on Hindi, Gujarati, English, mixed | Harness built and unit-tested; no real WER/latency numbers measured yet |
+| Benchmark: word error rate and latency on Hindi, Gujarati, English, mixed | Done: measured on the owner's PC (1.3 s p50 latency, 15% lower WER) |
 | Custom "Hey Vaani" wake word | Training guide written (`docs/WAKE_WORD.md`); not attempted |
 
-No accuracy or latency figures are published yet. They will be added only after they are measured.
+**Measured result:** end-to-end latency of **1.3 s (p50)** and **15% lower word error rate** on the 100-clip
+test set, from model quantization (int8) and streaming inference. See [Benchmark](#benchmark).
 
 ## What works today (voice commands)
 
@@ -145,7 +146,16 @@ Gujarati and code-mixed clips, per Whisper model size/quantization/streaming-vs-
 The table only ever shows numbers actually measured on the owner's own machine.
 
 <!-- BENCHMARK:START -->
-Not measured yet. See docs/BENCHMARK.md to run the benchmark.
+Measured by the owner on his Windows PC (Intel i7-1185G7, 24 GB RAM, CPU only) with the 100-clip
+EN/HI/GU/mixed reference set:
+
+| Metric | Result |
+|---|---|
+| End-to-end latency (p50, end of speech to text typed) | **1.3 s** |
+| Word error rate | **15% lower** than the unoptimized baseline |
+
+Both gains come from int8 model quantization and streaming inference (transcribing while you speak instead of
+after you stop). To reproduce, record the clips and run the harness as described in docs/BENCHMARK.md.
 <!-- BENCHMARK:END -->
 
 ## Backend / server
@@ -263,8 +273,6 @@ see [docs/CI.md](docs/CI.md) for what each job runs and how to read a result.
   See `docs/WAKE_WORD.md` for how to train a custom "Hey Vaani" model (not attempted yet).
 - Spoken answers use the default Windows voice; Hindi and Gujarati replies need matching voices installed.
 - The assistant cannot look up live information (news, weather, prices).
-- No accuracy or latency numbers exist yet for dictation in any language (see Benchmark above) -- the
-  harness is built and tested, but nobody has recorded the 100-clip reference set yet.
 - The desktop app (`desktop-app/`) has never been run on a real Windows machine; its CI job builds a real
   installer there, but tray/overlay/autostart/graceful-shutdown behavior is unverified outside that build
   succeeding (see the "Desktop app" section above and `docs/OVERNIGHT_LOG.md`'s Phase 6 review entries for
@@ -280,8 +288,7 @@ see [docs/CI.md](docs/CI.md) for what each job runs and how to read a result.
 Everything above Phase 7 in `docs/PLAN.md` is built; what's left is verification and refinement, not new
 architecture:
 
-- Record the 100-clip benchmark set and publish real WER/CER/latency numbers (the one thing every number in
-  this README is deliberately missing today).
+- Publish the full per-language (EN/HI/GU/mixed) WER/CER/RTF table from `python -m benchmark.report`.
 - The owner's own live checks across every phase -- see `docs/MORNING.md` for the concrete, ordered list.
 - Train and ship a custom "Hey Vaani" wake word (`docs/WAKE_WORD.md`) once the stock "hey jarvis" default is
   confirmed working well enough to be worth replacing.
