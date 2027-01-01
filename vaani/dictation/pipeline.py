@@ -276,9 +276,18 @@ def build_session(
     warmup: bool = False,
     on_event: Callable[[object], None] | None = None,
     log: Callable[..., None] = print,
+    background_llm: bool = False,
+    on_llm_ready: Callable[[bool, str], None] | None = None,
 ) -> DictationSession:
     """The real factory: wires real VAD/transcriber/LLM/dictionary. Used by the file CLI
-    (`__main__.py`) and, later, by Phase 2's hotkey-driven app."""
+    (`__main__.py`) and, later, by Phase 2's hotkey-driven app.
+
+    `background_llm=True` (with `warmup=True`): return as soon as Whisper is loaded and warm,
+    and do the Ollama warm-up (loading the model into RAM can take tens of seconds on a CPU)
+    and the 7A speed probe on a daemon thread. Dictation works at once on the rule-based
+    path; the LLM is attached to the PostProcessor only if the probe passes. `on_llm_ready
+    (active, reason)` is called once with the outcome. The file CLI keeps the old blocking
+    behaviour (it needs a definite answer before transcribing its one file)."""
     from vaani.dictation.interfaces import LLMError, LLMTimeout
     from vaani.dictation.ollama_client import OllamaLLM
     from vaani.dictation.postprocess import probe_llm_latency
@@ -308,45 +317,48 @@ def build_session(
         else:
             log("LLM disabled: Ollama not running")
 
+    def _warm_and_probe_llm(candidate: LLM) -> tuple[LLM | None, str]:
+        """Ollama warm-up + 7A speed probe. Returns (llm or None, one-line reason)."""
+        t1 = time.perf_counter()
+        try:
+            candidate.warmup()
+        except Exception as exc:
+            log(f"ollama warmup failed: {exc}")
+            return None, f"warm-up failed ({exc})"
+        log(f"ollama warmup: {time.perf_counter() - t1:.2f}s")
+        return _probe(candidate)
+
+    def _probe(candidate: LLM) -> tuple[LLM | None, str]:
+        budget_ms = config.llm_timeout_s * 1000.0
+        try:
+            probe_ms = probe_llm_latency(candidate, config)
+        except (LLMTimeout, LLMError) as exc:
+            log(f"LLM clean-up disabled: speed probe failed ({exc})")
+            return None, f"speed test failed ({exc})"
+        if probe_ms > budget_ms:
+            log(
+                f"LLM clean-up disabled: a {probe_ms:.0f}ms test took longer "
+                f"than the {budget_ms:.0f}ms dictation budget"
+            )
+            return None, f"a {probe_ms:.0f} ms test took longer than the {budget_ms:.0f} ms limit"
+        log(f"LLM speed probe: {probe_ms:.0f}ms (budget {budget_ms:.0f}ms)")
+        return candidate, f"speed test {probe_ms:.0f} ms"
+
+    deferred_llm: LLM | None = None
     if warmup:
         t0 = time.perf_counter()
         transcriber.warmup()
         log(f"whisper warmup: {time.perf_counter() - t0:.2f}s")
-        if llm is not None:
-            t1 = time.perf_counter()
-            try:
-                llm.warmup()
-            except Exception as exc:
-                log(f"ollama warmup failed: {exc}")
-            else:
-                log(f"ollama warmup: {time.perf_counter() - t1:.2f}s")
-
-                # 7A speed probe: one more synthetic clean-up, built and timed the same way
-                # a real one would be. A model that cannot even finish this short test
-                # within `llm_timeout_s` will time out on every real dictation too -- today
-                # that means every dictation pays the full timeout for nothing before
-                # falling back to the rule-based text anyway, so disable the LLM for
-                # dictation for the rest of this run instead of repeating that cost on every
-                # utterance. This only ever touches the `llm` object build_session() itself
-                # wired up for dictation's PostProcessor: voice-edit commands
-                # (vaani/commands/transform.py) build their own OllamaLLM/CommandTransformer
-                # independently (see vaani/server/engine.py's real_factory and
-                # vaani/desktop/app.py's _build_commands) and never see this variable.
-                budget_ms = config.llm_timeout_s * 1000.0
-                try:
-                    probe_ms = probe_llm_latency(llm, config)
-                except (LLMTimeout, LLMError) as exc:
-                    log(f"LLM clean-up disabled: speed probe failed ({exc})")
-                    llm = None
-                else:
-                    if probe_ms > budget_ms:
-                        log(
-                            f"LLM clean-up disabled: a {probe_ms:.0f}ms test took longer "
-                            f"than the {budget_ms:.0f}ms dictation budget"
-                        )
-                        llm = None
-                    else:
-                        log(f"LLM speed probe: {probe_ms:.0f}ms (budget {budget_ms:.0f}ms)")
+        if llm is not None and background_llm:
+            deferred_llm, llm = llm, None
+        elif llm is not None:
+            # 7A speed probe: a model that cannot finish a short synthetic clean-up within
+            # `llm_timeout_s` would time out on every real dictation too, paying the full
+            # timeout each time before falling back to the rules text anyway -- so disable
+            # the LLM for dictation for this run instead. Only dictation's PostProcessor
+            # sees this; voice-edit commands build their own OllamaLLM (see
+            # vaani/server/engine.py's real_factory and vaani/desktop/app.py).
+            llm, _reason = _warm_and_probe_llm(llm)
 
     dictionary = Dictionary(config.dictionary_path, promote_after=config.promote_after)
     postprocessor = PostProcessor(llm, config=config, dictionary=dictionary)
@@ -359,5 +371,25 @@ def build_session(
         dictionary=dictionary,
         on_event=on_event,
     )
+
+    if deferred_llm is not None:
+
+        def _background() -> None:
+            try:
+                ready, reason = _warm_and_probe_llm(deferred_llm)
+            except Exception as exc:  # never let the background check kill anything
+                logger.exception("background LLM warm-up failed")
+                ready, reason = None, f"error ({exc})"
+            if ready is not None:
+                postprocessor.set_llm(ready)
+            if on_llm_ready is not None:
+                try:
+                    on_llm_ready(ready is not None, reason)
+                except Exception:
+                    logger.exception("on_llm_ready callback raised")
+
+        threading.Thread(target=_background, daemon=True, name="vaani-llm-warmup").start()
+    elif on_llm_ready is not None:
+        on_llm_ready(llm is not None, "ready" if llm is not None else "not in use")
 
     return session

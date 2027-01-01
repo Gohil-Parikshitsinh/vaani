@@ -28,6 +28,8 @@ export interface EngineStatus {
   state: EngineState;
   model: string;
   llm_available: boolean;
+  /** True while Ollama is warming up and speed-tested in the background after start-up. */
+  llm_loading?: boolean;
   commands_available: boolean;
   last_error: string | null;
   mic: string | null;

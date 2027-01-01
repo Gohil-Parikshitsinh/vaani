@@ -530,3 +530,49 @@ class BuildSessionLLMSpeedProbeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuildSessionBackgroundLLMTests(BuildSessionLLMSpeedProbeTests):
+    """background_llm=True: build_session() returns as soon as Whisper is warm, with the
+    rules path active, and attaches the LLM only after the background warm-up + speed probe
+    passes. Reuses the probe tests' fakes; their own tests run again here harmlessly."""
+
+    def _build(self, probe_ms: float, warmup_gate: threading.Event):
+        llm = FakeLLM([])
+        llm.warmup = lambda timeout_s=60: warmup_gate.wait(5) and 0.0
+        self._patch_llm(llm)
+        self._patch_probe(return_value=probe_ms)
+        results: list = []
+        done = threading.Event()
+
+        def on_ready(active, reason):
+            results.append((active, reason))
+            done.set()
+
+        config = DictationConfig(llm_timeout_s=1.5, dictionary_path=":memory:")
+        session = build_session(
+            config, warmup=True, log=lambda *a, **k: None, background_llm=True, on_llm_ready=on_ready
+        )
+        self.addCleanup(session.close)
+        return session, results, done
+
+    def test_returns_before_the_llm_is_ready_then_attaches_it(self) -> None:
+        gate = threading.Event()
+        session, results, done = self._build(probe_ms=800.0, warmup_gate=gate)
+        # Ollama is still "warming up": the session is already usable on the rules path.
+        self.assertFalse(session.llm_active)
+        self.assertEqual(results, [])
+        gate.set()
+        self.assertTrue(done.wait(5))
+        self.assertTrue(session.llm_active)
+        self.assertEqual(results[0][0], True)
+
+    def test_slow_probe_leaves_rules_only_and_reports_why(self) -> None:
+        gate = threading.Event()
+        gate.set()
+        session, results, done = self._build(probe_ms=4000.0, warmup_gate=gate)
+        self.assertTrue(done.wait(5))
+        self.assertFalse(session.llm_active)
+        self.assertEqual(results[0][0], False)
+        self.assertIn("4000 ms", results[0][1])
+

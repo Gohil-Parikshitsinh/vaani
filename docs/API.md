@@ -110,18 +110,23 @@ Authorization: Bearer <token>
   "state": "idle",
   "model": "small",
   "llm_available": true,
+  "llm_loading": false,
   "commands_available": true,
   "last_error": null,
   "mic": "default"
 }
 ```
 
+`llm_available` is true once AI clean-up has passed its start-up speed test. The engine reaches
+`idle` as soon as Whisper is loaded; Ollama's warm-up and speed test then run in the background,
+and `llm_loading` is true until they finish (dictation works meanwhile, with rule-based clean-up).
+
 `state` is one of:
 
 | state | meaning |
 |---|---|
 | `stopped` | engine not running (also what `--no-engine` always reports) |
-| `starting` | `POST /engine/start` was called, the engine is loading Whisper etc. |
+| `starting` | `POST /engine/start` was called (or `/restart`, including one sent while it was still loading), the engine is loading Whisper |
 | `idle` | running, hotkey not currently held |
 | `dictating` | hotkey held, recording (dictation or a voice-edit command's instruction capture) |
 | `processing` | hotkey released, transcribing/cleaning up/typing |
