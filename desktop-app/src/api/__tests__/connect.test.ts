@@ -66,6 +66,20 @@ describe("connectToBackend (Tauri app)", () => {
     expect(clear).not.toHaveBeenCalled();
   });
 
+  it("retries when the backend accepts the connection but never answers", async () => {
+    vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(NEW);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockImplementationOnce(() => new Promise<Response>(() => {}))
+        .mockResolvedValue(statusOk()),
+    );
+
+    const result = await connectToBackend({ tauri: true, attemptTimeoutMs: 20, ...fakeClock() });
+
+    expect(result).toEqual({ session: NEW, stale: null, timedOut: false });
+  });
+
   it("gives up after waitMs and reports a timeout", async () => {
     vi.spyOn(sessionModule, "discoverSession").mockResolvedValue(null);
     const clock = fakeClock();

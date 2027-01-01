@@ -159,6 +159,24 @@ describe("Home", () => {
     expect(screen.queryByText("AI clean-up is not running on this PC.")).not.toBeInTheDocument();
   });
 
+  it("says AI clean-up is getting ready while Ollama warms up in the background", async () => {
+    const client = makeClient({
+      status: vi.fn().mockResolvedValue({ ...STATUS, llm_available: false, llm_loading: true }),
+    });
+    render(<Home apiClient={client} session={SESSION} />);
+    expect(await screen.findByText("AI clean-up is getting ready.")).toBeInTheDocument();
+    expect(screen.queryByText("AI clean-up is not running on this PC.")).not.toBeInTheDocument();
+  });
+
+  it("does not warn about AI clean-up while the engine is still starting", async () => {
+    const client = makeClient({
+      status: vi.fn().mockResolvedValue({ ...STATUS, state: "starting", llm_available: false }),
+    });
+    render(<Home apiClient={client} session={SESSION} />);
+    expect(await screen.findByRole("heading", { name: "Starting up" })).toBeInTheDocument();
+    expect(screen.queryByText("AI clean-up is not running on this PC.")).not.toBeInTheDocument();
+  });
+
   it("patches the language from the segmented control", async () => {
     const client = makeClient();
     render(<Home apiClient={client} session={SESSION} />);

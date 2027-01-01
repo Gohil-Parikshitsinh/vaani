@@ -712,9 +712,7 @@ class StartStopRaceRegressionTests(unittest.TestCase):
         engine, _tmp = self._build_engine(factory)
         self.addCleanup(release.set)
 
-        with patch.object(engine_module, "_STOP_FACTORY_WAIT_S", 2.0), patch.object(
-            engine_module, "_STOP_JOIN_TIMEOUT_S", 0.2
-        ):
+        with patch.object(engine_module, "_STOP_JOIN_TIMEOUT_S", 0.2):
             engine.start()
             self.assertTrue(_wait_until(lambda: run_calls == 1))
 
@@ -732,6 +730,93 @@ class StartStopRaceRegressionTests(unittest.TestCase):
 
         release.set()
         self.assertTrue(_wait_until(lambda: not engine._thread.is_alive(), timeout=2.0))
+
+
+class StopDuringStartupTests(unittest.TestCase):
+    """The owner's screen: pressing Restart while the engine was still loading models left
+    it in 'error: the dictation thread did not stop within 10s', and dictation then started
+    anyway behind that error while a second Restart could never take effect. Now a stop
+    during factory() is handled by the engine thread when factory() returns, and a start or
+    restart issued meanwhile is queued for then."""
+
+    def _engine(self, factory):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        history_store = HistoryStore(Path(tmp.name) / "history.db")
+        self.addCleanup(history_store.close)
+        engine = Engine(SettingsStore(Path(tmp.name) / "settings.json"), history_store, factory=factory)
+        self.addCleanup(engine.stop)
+        return engine
+
+    def _slow_factory(self):
+        """factory() blocks until `loaded` is set (like Whisper/Ollama still loading)."""
+        loaded = threading.Event()
+        built: list = []
+
+        class _App:
+            def __init__(self) -> None:
+                self.ran = threading.Event()
+                self.stopped = threading.Event()
+
+            def run(self) -> None:
+                self.ran.set()
+                self.stopped.wait(5)
+
+            def stop(self) -> None:
+                self.stopped.set()
+
+        def factory(settings, *, on_event, log, is_paused):
+            loaded.wait(5)
+            app = _App()
+            built.append(app)
+            return app, {"model": "small", "mic": "default", "llm_available": False, "commands_available": False}
+
+        self.addCleanup(loaded.set)
+        return factory, loaded, built
+
+    def test_stop_while_loading_returns_at_once_and_never_starts_dictation(self) -> None:
+        factory, loaded, built = self._slow_factory()
+        engine = self._engine(factory)
+        engine.start()
+        started = time.monotonic()
+        engine.stop()
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(engine.status()["state"], "stopped")
+        self.assertIsNone(engine.status()["last_error"])
+
+        loaded.set()
+        self.assertTrue(_wait_until(lambda: len(built) == 1))
+        self.assertTrue(_wait_until(lambda: built[0].stopped.is_set()))
+        self.assertFalse(built[0].ran.is_set())
+        self.assertEqual(engine.status()["state"], "stopped")
+
+    def test_restart_while_loading_starts_a_fresh_engine_once_loading_finishes(self) -> None:
+        factory, loaded, built = self._slow_factory()
+        engine = self._engine(factory)
+        engine.start()
+        engine.restart()
+        status = engine.status()
+        self.assertEqual(status["state"], "starting")
+        self.assertIsNone(status["last_error"])
+
+        loaded.set()
+        # First app (built from the old settings) is discarded unrun; a second is built and runs.
+        self.assertTrue(_wait_until(lambda: len(built) == 2, timeout=3.0))
+        self.assertFalse(built[0].ran.is_set())
+        self.assertTrue(_wait_until(lambda: built[1].ran.is_set(), timeout=3.0))
+        self.assertNotEqual(engine.status()["state"], "error")
+
+    def test_stop_after_a_queued_restart_cancels_it(self) -> None:
+        factory, loaded, built = self._slow_factory()
+        engine = self._engine(factory)
+        engine.start()
+        engine.restart()
+        engine.stop()
+        loaded.set()
+        self.assertTrue(_wait_until(lambda: len(built) == 1))
+        time.sleep(0.3)
+        self.assertEqual(len(built), 1)
+        self.assertEqual(engine.status()["state"], "stopped")
 
 
 # -- settings reflection --------------------------------------------------------------------
@@ -836,38 +921,51 @@ class RealFactoryLlmProbeStatusTests(unittest.TestCase):
         settings.update(overrides)
         return settings
 
-    def _run_real_factory(self, *, session_llm_active: bool, ollama_available: bool) -> dict:
-        class _FakeOllama:
-            def __init__(self, *args, **kwargs) -> None:
-                pass
-
-            def available(self, timeout_s: float = 1.0) -> bool:
-                return ollama_available
+    def _run_real_factory(self, *, llm_enabled: bool = True):
+        """Runs real_factory with build_session faked; returns (info, captured build_session
+        kwargs). The test fires `on_llm_ready` itself, the way build_session's background
+        warm-up thread would once its Ollama warm-up and speed probe finish."""
+        captured: dict = {}
 
         class _FakeSession:
-            llm_active = session_llm_active
+            llm_active = False
+
+        def fake_build_session(config, **kwargs):
+            captured.update(kwargs)
+            return _FakeSession()
 
         with patch("vaani.desktop.window.WindowsForegroundApp", return_value=object()), \
-             patch("vaani.dictation.ollama_client.OllamaLLM", _FakeOllama), \
-             patch("vaani.dictation.pipeline.build_session", return_value=_FakeSession()):
+             patch("vaani.dictation.pipeline.build_session", fake_build_session):
             _app, info = real_factory(
-                self._settings(),
+                self._settings(llm_enabled=llm_enabled),
                 on_event=lambda event: None,
                 log=lambda *a, **k: None,
                 is_paused=lambda: False,
             )
-        return info
+        return info, captured
 
-    def test_probe_disabled_session_reports_llm_unavailable(self) -> None:
-        info = self._run_real_factory(session_llm_active=False, ollama_available=True)
+    def test_llm_is_warmed_up_in_the_background(self) -> None:
+        _info, captured = self._run_real_factory()
+        self.assertTrue(captured["background_llm"])
+        self.assertTrue(callable(captured["on_llm_ready"]))
+
+    def test_reports_loading_until_the_background_check_finishes(self) -> None:
+        info, captured = self._run_real_factory()
+        self.assertTrue(info["llm_loading"])
         self.assertFalse(info["llm_available"])
-
-    def test_active_session_reports_llm_available(self) -> None:
-        info = self._run_real_factory(session_llm_active=True, ollama_available=True)
+        captured["on_llm_ready"](True, "speed test 900 ms")
+        self.assertFalse(info["llm_loading"])
         self.assertTrue(info["llm_available"])
 
-    def test_unreachable_ollama_stays_unavailable_regardless_of_session(self) -> None:
-        info = self._run_real_factory(session_llm_active=True, ollama_available=False)
+    def test_probe_disabled_llm_reports_unavailable(self) -> None:
+        info, captured = self._run_real_factory()
+        captured["on_llm_ready"](False, "a 4000 ms test took longer than the 1500 ms limit")
+        self.assertFalse(info["llm_loading"])
+        self.assertFalse(info["llm_available"])
+
+    def test_clean_up_turned_off_never_reports_loading(self) -> None:
+        info, _captured = self._run_real_factory(llm_enabled=False)
+        self.assertFalse(info["llm_loading"])
         self.assertFalse(info["llm_available"])
 
     def test_llm_tuning_settings_reach_dictation_config(self) -> None:

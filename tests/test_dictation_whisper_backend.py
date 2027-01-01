@@ -126,6 +126,26 @@ class WhisperBackendFakeModelTest(unittest.TestCase):
         self.assertEqual(instance.init_kwargs["cpu_threads"], 4)
         self.assertIsNotNone(transcriber)
 
+    def test_cached_model_is_loaded_without_contacting_the_hub(self) -> None:
+        self.whisper_backend.WhisperTranscriber("small")
+        self.assertEqual(len(_FakeWhisperModel.instances), 1)
+        self.assertIs(_FakeWhisperModel.instances[0].init_kwargs.get("local_files_only"), True)
+
+    def test_model_not_cached_yet_falls_back_to_downloading(self) -> None:
+        real_init = _FakeWhisperModel.__init__
+
+        def init(fake, model_size_or_path, **kwargs):
+            if kwargs.get("local_files_only"):
+                raise FileNotFoundError("not cached")
+            real_init(fake, model_size_or_path, **kwargs)
+
+        with unittest.mock.patch.object(_FakeWhisperModel, "__init__", init):
+            transcriber = self.whisper_backend.WhisperTranscriber("medium")
+        self.assertIsNotNone(transcriber)
+        instance = _FakeWhisperModel.instances[-1]
+        self.assertEqual(instance.model_size_or_path, "medium")
+        self.assertNotIn("local_files_only", instance.init_kwargs)
+
     def test_transcribe_call_arguments_and_int16_scaling(self) -> None:
         transcriber = self.whisper_backend.WhisperTranscriber(beam_size=3)
         instance = _FakeWhisperModel.instances[-1]

@@ -149,7 +149,13 @@ export function Home({ apiClient, session, onOpenHistory, onOpenSettings }: Home
   const engineState: EngineState = status?.state ?? "stopped";
   const micLevelPercent = Math.max(0, Math.min(100, (micLevel / MIC_LEVEL_SCALE) * 100));
   const language: LanguageValue = (settings?.language as LanguageValue | null) ?? "auto";
-  const llmUnavailable = Boolean(settings?.llm_enabled && status && !status.llm_available);
+  // Only judge AI clean-up once the engine is actually up: while it is still "starting"
+  // (or stopped/errored) llm_available is false simply because nothing has been checked yet.
+  const engineUp = Boolean(status && ["idle", "dictating", "processing", "paused"].includes(status.state));
+  const llmLoading = Boolean(settings?.llm_enabled && engineUp && status?.llm_loading);
+  const llmUnavailable = Boolean(
+    settings?.llm_enabled && engineUp && status && !status.llm_available && !status.llm_loading,
+  );
   const live = engineState === "idle" || engineState === "dictating" || engineState === "processing";
 
   return (
@@ -228,6 +234,16 @@ export function Home({ apiClient, session, onOpenHistory, onOpenSettings }: Home
           <Icon name="info" size={20} />
           <p>
             <strong>Vaani stopped.</strong> {status.last_error}
+          </p>
+        </section>
+      )}
+
+      {llmLoading && (
+        <section className="vaani-home__notice" aria-label="AI clean-up status">
+          <Icon name="sparkle" size={20} />
+          <p>
+            <strong>AI clean-up is getting ready.</strong> You can dictate now with quick rule-based
+            clean-up; AI clean-up switches on by itself once Ollama has loaded its model.
           </p>
         </section>
       )}

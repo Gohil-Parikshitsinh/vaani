@@ -30,9 +30,30 @@ export interface ConnectOptions {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   isCancelled?: () => boolean;
+  /** Per-attempt limit for the /status check, so a backend that accepts the connection but
+   * never answers can't leave the window on "Starting Vaani..." forever. */
+  attemptTimeoutMs?: number;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+class AttemptTimeout extends Error {}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new AttemptTimeout(`no answer within ${ms} ms`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
 
 export async function connectToBackend(options: ConnectOptions = {}): Promise<ConnectResult> {
   const tauri = options.tauri ?? isTauriRuntime();
@@ -41,6 +62,7 @@ export async function connectToBackend(options: ConnectOptions = {}): Promise<Co
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => Date.now());
   const isCancelled = options.isCancelled ?? (() => false);
+  const attemptTimeoutMs = options.attemptTimeoutMs ?? 3000;
   const deadline = now() + waitMs;
   let stale: SessionInfo | null = null;
 
@@ -48,7 +70,7 @@ export async function connectToBackend(options: ConnectOptions = {}): Promise<Co
     const found = await discoverSession();
     if (found) {
       try {
-        await new VaaniApiClient(found).status();
+        await withTimeout(new VaaniApiClient(found).status(), attemptTimeoutMs);
         return { session: found, stale: null, timedOut: false };
       } catch (err) {
         const unauthorized = err instanceof ApiError && err.status === 401;

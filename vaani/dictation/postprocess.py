@@ -235,6 +235,13 @@ class PostProcessor:
         probe-triggered disable through the existing `llm_available` status field."""
         return self._llm is not None
 
+    def set_llm(self, llm: LLM | None) -> None:
+        """Attach (or detach) the LLM after construction. Used when build_session() warms up
+        and speed-tests Ollama on a background thread so dictation is usable immediately:
+        the rules path runs until this is called. A single attribute assignment, and
+        process() reads the attribute once into a local, so no lock is needed."""
+        self._llm = llm
+
     def process(
         self,
         raw_text: str,
@@ -254,7 +261,8 @@ class PostProcessor:
         if not resolved_profile.use_llm:
             return self._finish(rules_text, CleanupPath.VERBATIM, rules_text, None, None, language)
 
-        if self._llm is None or not self._config.llm_enabled:
+        llm = self._llm  # read once: set_llm() may attach it from another thread
+        if llm is None or not self._config.llm_enabled:
             return self._finish(rules_text, CleanupPath.RULES, rules_text, None, None, language)
 
         # Cheap, free latency win checked before any LLM call is attempted: short
@@ -268,7 +276,7 @@ class PostProcessor:
 
         start = self._clock()
         try:
-            raw_output = self._llm.complete(messages, schema=_SCHEMA, timeout_s=self._config.llm_timeout_s)
+            raw_output = llm.complete(messages, schema=_SCHEMA, timeout_s=self._config.llm_timeout_s)
         except LLMTimeout:
             return self._finish(rules_text, CleanupPath.RULES, rules_text, "timeout", None, language)
         except LLMError:

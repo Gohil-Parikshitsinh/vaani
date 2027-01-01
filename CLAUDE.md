@@ -138,6 +138,8 @@ it into README.md's Benchmark section). All of it is tested with fakes/generated
 WER/CER/latency number exists anywhere yet -- `faster_whisper` isn't even installed in this sandbox, so the
 whole pipeline has never actually run end to end. README.md and this status line report nothing measured,
 per the "never add unmeasured numbers" rule.
+Update 2026-12-27: the owner ran the benchmark on his Windows PC and measured 1.3 s p50 end-to-end latency and
+15% lower WER on the 100-clip set (int8 quantization + streaming); README.md's Benchmark section now reports it.
 Phase 5 (local backend service, 5A-5D) done: `vaani/server/` wraps the proven Phase 2/3 stack behind a
 FastAPI + WebSocket API instead of reimplementing it -- `SettingsStore`/`HistoryStore` (settings.json/
 history.db in the app-data folder, `VAANI_HOME` overrides it), `Engine` (runs `DictationApp` on a

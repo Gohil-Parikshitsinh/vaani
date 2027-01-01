@@ -62,9 +62,6 @@ _ENGINE_ERROR = "error"
 # designed to return quickly -- stop() just signals should_stop and closes the hotkey/audio/
 # session -- so this is a generous upper bound, not an expected wait).
 _STOP_JOIN_TIMEOUT_S = 10.0
-# How long stop() waits, in short polls, for a factory() call still in flight (e.g. loading
-# the Whisper model) to finish and hand back an `app` to stop -- see `Engine.stop()`.
-_STOP_FACTORY_WAIT_S = 10.0
 
 # Default bound on each subscriber's event queue (see `_SubscriberQueue`).
 _DEFAULT_SUBSCRIBER_MAXSIZE = 256
@@ -259,6 +256,24 @@ def real_factory(
         dictionary_path=str(dictionary_path()),
     )
 
+    # `info` is created before build_session() because the LLM outcome arrives through
+    # on_llm_ready -- on a background thread when AI clean-up is on (see build_session's
+    # background_llm). Engine keeps this same dict object as `self._info` and status() reads
+    # it, so the flip from "loading" to available/unavailable shows up without a restart.
+    # `llm_loading` starts True when clean-up is enabled and on_llm_ready always fires
+    # exactly once, so it can never be left stuck on True.
+    info: dict[str, Any] = {
+        "model": settings["whisper_model"],
+        "mic": settings["mic_device"] or "default",
+        "llm_available": False,
+        "llm_loading": bool(settings["llm_enabled"]),
+    }
+
+    def _on_llm_ready(active: bool, reason: str) -> None:
+        info["llm_available"] = active
+        info["llm_loading"] = False
+        log(f"status: llm_available={active} ({reason})")
+
     session = build_session(
         config,
         whisper_model=settings["whisper_model"],
@@ -267,23 +282,11 @@ def real_factory(
         warmup=True,
         on_event=on_event,
         log=log,
+        # Ready to dictate as soon as Whisper is warm; Ollama's warm-up (tens of seconds on
+        # a CPU the first time) and speed probe happen in the background.
+        background_llm=True,
+        on_llm_ready=_on_llm_ready,
     )
-
-    llm_available = False
-    if settings["llm_enabled"]:
-        try:
-            llm_available = bool(OllamaLLM(settings["llm_model"]).available())
-        except Exception:  # pragma: no cover - defensive; availability checks should not raise
-            logger.exception("LLM availability check failed")
-
-    if llm_available and not session.llm_active:
-        # Ollama is reachable, but build_session()'s startup speed probe (7A) found a test
-        # clean-up took longer than this machine's llm_timeout_s budget and disabled the LLM
-        # for dictation -- reflect that through the same llm_available flag the status API
-        # and desktop UI already read, the same way "Ollama not running" already does,
-        # rather than adding a new status field.
-        llm_available = False
-        log("status: llm_available=False (speed probe disabled LLM clean-up for dictation)")
 
     if not settings["commands_enabled"]:
         selection = None
@@ -334,13 +337,8 @@ def real_factory(
         on_event=on_event,
     )
 
-    info: dict[str, Any] = {
-        "model": settings["whisper_model"],
-        "mic": settings["mic_device"] or "default",
-        "llm_available": llm_available,
-        "commands_available": commands_available,
-        "commands_disabled_reason": commands_disabled_reason,
-    }
+    info["commands_available"] = commands_available
+    info["commands_disabled_reason"] = commands_disabled_reason
     return app, info
 
 
@@ -382,6 +380,7 @@ class Engine:
         self._app: DictationApp | None = None
         self._thread: threading.Thread | None = None
         self._stopping = False
+        self._restart_pending = False
         self._paused_event = threading.Event()
 
         self._subs_lock = threading.Lock()
@@ -406,7 +405,17 @@ class Engine:
         concurrent real OS threads)."""
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
+                if self._stopping and self._app is None:
+                    # A stop() arrived while that thread was still inside factory()
+                    # (loading Whisper can take a while). It will notice `_stopping` and
+                    # exit as soon as factory() returns; queue this start for then instead
+                    # of silently doing nothing (restart() = stop() + start() lands here).
+                    self._restart_pending = True
+                    self._last_error = None
+                    self._engine_phase = _ENGINE_RUNNING
+                    self._app_state = "starting"
                 return
+            self._restart_pending = False
             self._last_error = None
             self._engine_phase = _ENGINE_RUNNING
             self._app_state = "starting"
@@ -434,8 +443,19 @@ class Engine:
             return
 
         with self._lock:
-            self._app = app
-            self._info = info
+            aborted = self._stopping
+            if not aborted:
+                self._app = app
+                self._info = info
+        if aborted:
+            # stop() arrived while factory() was running: never start dictation now (the
+            # old code did, while status already said "stopped"/"error").
+            try:
+                app.stop()
+            except Exception:
+                logger.exception("DictationApp.stop() after an aborted start-up failed")
+            self._finish_aborted_start()
+            return
 
         try:
             app.run()  # blocks until stop() (or an internal give-up) -- see DictationApp.run()
@@ -461,23 +481,44 @@ class Engine:
                         self._last_error = "dictation app stopped unexpectedly"
                 self._app_state = "stopped"
 
+    def _finish_aborted_start(self) -> None:
+        """Runs on the engine thread after a start-up that stop() cancelled mid-factory().
+        Clears the bookkeeping and, if a start()/restart() was queued meanwhile, starts a
+        fresh thread (after dropping `self._thread`, which is this thread, so start()'s
+        is-alive check doesn't refuse)."""
+        with self._lock:
+            restart = self._restart_pending
+            self._restart_pending = False
+            if self._thread is threading.current_thread():
+                self._thread = None
+            self._app = None
+            if not restart:
+                self._engine_phase = _ENGINE_STOPPED
+                self._app_state = "stopped"
+        if restart:
+            self.start()
+
     def stop(self) -> None:
-        """Idempotent. Waits (briefly, bounded) for a `start()` whose `factory()` call is
-        still in flight to finish, so a `stop()` that arrives during start-up still reaches
-        the app it built, then calls `DictationApp.stop()` and joins the background thread.
+        """Idempotent. If the engine thread is still inside `factory()` (loading models),
+        does not wait for it: that thread sees `_stopping` as soon as factory() returns,
+        never starts dictation, and exits by itself (see `_start_and_run`). Otherwise calls
+        `DictationApp.stop()` and joins the background thread.
+
+        `_stopping` is set and `_app` read under ONE lock acquisition, and `_start_and_run`
+        checks `_stopping` and publishes `_app` under one too, so exactly one side handles
+        the app: either the engine thread sees the stop and aborts, or stop() sees the app.
         """
         with self._lock:
             self._stopping = True
+            self._restart_pending = False
             thread = self._thread
+            app = self._app
 
-        deadline = time.monotonic() + _STOP_FACTORY_WAIT_S
-        app: DictationApp | None = None
-        while time.monotonic() < deadline:
+        if app is None and thread is not None and thread.is_alive():
             with self._lock:
-                app = self._app
-            if app is not None or thread is None or not thread.is_alive():
-                break
-            time.sleep(0.05)
+                self._engine_phase = _ENGINE_STOPPED
+                self._app_state = "stopped"
+            return
 
         if app is not None:
             try:
@@ -533,12 +574,14 @@ class Engine:
         with self._lock:
             state = self._compute_state_locked()
             llm_available = bool(self._info.get("llm_available", False))
+            llm_loading = bool(self._info.get("llm_loading", False))
             commands_available = bool(self._info.get("commands_available", False))
             last_error = self._last_error
         return {
             "state": state,
             "model": settings.get("whisper_model"),
             "llm_available": llm_available,
+            "llm_loading": llm_loading,
             "commands_available": commands_available,
             "last_error": last_error,
             "mic": settings.get("mic_device") or "default",

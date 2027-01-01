@@ -49,12 +49,16 @@ class WhisperTranscriber:
         from faster_whisper import WhisperModel  # lazy: keep faster_whisper out of import time
 
         self._beam_size = beam_size
-        self._model = WhisperModel(
-            model_size,
-            device=device,
-            compute_type=compute_type,
-            cpu_threads=cpu_threads,
-        )
+        kwargs = dict(device=device, compute_type=compute_type, cpu_threads=cpu_threads)
+        # Load from the local cache first. Without local_files_only, faster-whisper asks the
+        # Hugging Face Hub whether the model changed on EVERY start, even when it is already
+        # downloaded: a network round trip on each launch (seconds, or a long stall on a slow or
+        # flaky connection) from an app that promises to run offline. Only a model that is not
+        # cached yet (first run, or a newly picked size) goes to the network, once.
+        try:
+            self._model = WhisperModel(model_size, local_files_only=True, **kwargs)
+        except Exception:  # not in the local cache yet (faster-whisper raises various types)
+            self._model = WhisperModel(model_size, **kwargs)
 
     def transcribe(
         self, audio: np.ndarray, *, prompt: str | None = None, language: str | None = None
